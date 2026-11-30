@@ -19,15 +19,18 @@ public final class ChunkProcessor {
   /**
    * Splits items into balanced chunks using greedy bin-packing.
    * Items are sorted by weight descending, then each item is assigned to the lightest chunk.
+   * Weights are floored at 1: every item costs at least one request, and zero-weight items
+   * would otherwise pile into one chunk and leave others empty.
    *
    * @param items the items to split
    * @param chunkCount the number of chunks to create
-   * @param weightFn function to determine the weight of each item
-   * @return list of chunks, each containing a subset of items
+   * @param rawWeightFn function to determine the weight of each item
+   * @return list of chunks, each containing a subset of items; none empty
    */
   public static <T> List<List<T>> balanceIntoChunks(
-      Collection<T> items, int chunkCount, Function<T, Integer> weightFn) {
+      Collection<T> items, int chunkCount, Function<T, Integer> rawWeightFn) {
 
+    Function<T, Integer> weightFn = item -> Math.max(1, rawWeightFn.apply(item));
     if (items.isEmpty()) {
       return List.of();
     }

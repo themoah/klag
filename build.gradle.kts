@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "io.github.themoah"
-version = "0.2.21"
+version = "0.2.22"
 
 repositories {
   mavenCentral()
@@ -82,6 +82,8 @@ dependencies {
 
   testImplementation("io.vertx:vertx-junit5")
   testImplementation("org.junit.jupiter:junit-jupiter:$junitJupiterVersion")
+  // Property-based tests. JNA build: the FFM artifact (dev.hegel:hegel) needs Java 22+.
+  testImplementation("dev.hegel:hegel-jna:0.14.3")
   testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
