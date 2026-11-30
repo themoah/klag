@@ -194,3 +194,6 @@ ARTIFACTHUB_PUBLISHING_MEMO.md
 
 .mcp.json
 src/main/resources/application.properties
+
+### Hegel example database ###
+.hegel/
