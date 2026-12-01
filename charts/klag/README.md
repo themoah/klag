@@ -148,7 +148,7 @@ cheaper — Klag never builds the series.
 | `kafka.clusters` | List of `{name, bootstrapServers, ...}` scraped in one process; sets `KAFKA_CLUSTERS`. Shared creds via `existingSecret`; do not put secrets in `clusters[].properties`. Distinct per-cluster credentials are not supported | `[]` |
 | `kafka.requestTimeoutMs` | Admin client request timeout | `30000` |
 | `kafka.securityProtocol` | Security protocol (PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL) | `""` |
-| `kafka.saslMechanism` | SASL mechanism (PLAIN, SCRAM-SHA-256, SCRAM-SHA-512) | `""` |
+| `kafka.saslMechanism` | SASL mechanism (PLAIN, SCRAM-SHA-256, SCRAM-SHA-512, AWS_MSK_IAM on the JVM image) | `""` |
 | `kafka.saslJaasConfig` | JAAS configuration string | `""` |
 | `kafka.sslTruststoreLocation` | Path inside the container to the SSL truststore (emits `KAFKA_SSL_TRUSTSTORE_LOCATION`) | `""` |
 | `kafka.sslTruststorePassword` | Truststore password, stored in the Kafka Secret and injected as `KAFKA_SSL_TRUSTSTORE_PASSWORD` | `""` |
