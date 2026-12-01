@@ -55,6 +55,7 @@ application {
 }
 
 dependencies {
+  jvmRuntimeClasspath(platform("com.fasterxml.jackson:jackson-bom:2.22.3"))
   jvmRuntimeClasspath("software.amazon.msk:aws-msk-iam-auth:2.4.0")
 
   implementation(platform("io.vertx:vertx-stack-depchain:$vertxVersion"))
