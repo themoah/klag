@@ -85,7 +85,7 @@ kafka:
   requestTimeoutMs: 30000
   # Security protocol: PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL
   securityProtocol: ""
-  # SASL mechanism: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512
+  # SASL mechanisms include PLAIN, SCRAM-SHA-256, SCRAM-SHA-512, and AWS_MSK_IAM (JVM image).
   saslMechanism: ""
   # JAAS configuration string for SASL authentication
   # Example: org.apache.kafka.common.security.plain.PlainLoginModule required username="user" password="pass";
