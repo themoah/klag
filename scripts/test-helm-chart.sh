@@ -51,6 +51,30 @@ validate_output() {
     fi
 }
 
+validate_env_value() {
+    local values_file="$1"
+    local name="$2"
+    local value="$3"
+
+    echo -n "Validating: ${name} set to ${value}... "
+    if helm template test-release "${CHART_DIR}" -f "${values_file}" --show-only templates/deployment.yaml |
+        awk -v name="${name}" -v value="${value}" '
+            $1 == "-" && $2 == "name:" && $3 == name && (getline > 0) {
+                if ($1 == "value:" && NF == 2 && ($2 == value || $2 == "\"" value "\"")) {
+                    found = 1
+                }
+            }
+            END { exit !found }
+        '; then
+        echo -e "${GREEN}PASSED${NC}"
+        ((passed++))
+    else
+        echo -e "${RED}FAILED${NC}"
+        echo "  Expected environment variable: ${name}=${value}"
+        ((failed++))
+    fi
+}
+
 validate_not_present() {
     local test_name="$1"
     local values_file="$2"
@@ -87,6 +111,7 @@ echo "--- Template Rendering Tests ---"
 run_test "Default values" ""
 run_test "Basic Prometheus config" "${TESTS_DIR}/test-values.yaml"
 run_test "SASL authentication" "${TESTS_DIR}/test-values-sasl.yaml"
+run_test "Amazon MSK IAM authentication" "${TESTS_DIR}/test-values-msk-iam.yaml"
 run_test "OTLP reporter" "${TESTS_DIR}/test-values-otlp.yaml"
 run_test "Datadog reporter" "${TESTS_DIR}/test-values-datadog.yaml"
 run_test "StatsD reporter" "${TESTS_DIR}/test-values-statsd.yaml"
@@ -124,6 +149,11 @@ validate_output "SASL secret created" "${TESTS_DIR}/test-values-sasl.yaml" "kind
 validate_output "KAFKA_SECURITY_PROTOCOL set" "${TESTS_DIR}/test-values-sasl.yaml" "KAFKA_SECURITY_PROTOCOL"
 validate_output "KAFKA_SASL_MECHANISM set" "${TESTS_DIR}/test-values-sasl.yaml" "KAFKA_SASL_MECHANISM"
 validate_output "JAAS config from secret" "${TESTS_DIR}/test-values-sasl.yaml" "secretKeyRef"
+
+# Amazon MSK IAM config validation
+validate_env_value "${TESTS_DIR}/test-values-msk-iam.yaml" KAFKA_SASL_MECHANISM AWS_MSK_IAM
+validate_env_value "${TESTS_DIR}/test-values-msk-iam.yaml" KAFKA_SASL_CLIENT_CALLBACK_HANDLER_CLASS \
+    software.amazon.msk.auth.iam.IAMClientCallbackHandler
 
 # OTLP config validation
 validate_output "OTLP_ENDPOINT set" "${TESTS_DIR}/test-values-otlp.yaml" "OTLP_ENDPOINT"

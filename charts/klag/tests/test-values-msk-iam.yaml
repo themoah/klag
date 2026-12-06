@@ -1,0 +1,8 @@
+kafka:
+  bootstrapServers: "b-1.example.kafka.us-east-1.amazonaws.com:9098"
+  securityProtocol: SASL_SSL
+  saslMechanism: AWS_MSK_IAM
+  saslJaasConfig: 'software.amazon.msk.auth.iam.IAMLoginModule required;'
+extraEnv:
+  - name: KAFKA_SASL_CLIENT_CALLBACK_HANDLER_CLASS
+    value: software.amazon.msk.auth.iam.IAMClientCallbackHandler
