@@ -30,7 +30,7 @@ configurations {
 }
 
 // Only the JVM release JAR includes the MSK IAM provider and its AWS SDK dependencies.
-val jvmRuntimeClasspath by configurations.creating {
+val jvmRuntimeClasspath = configurations.create("jvmRuntimeClasspath") {
   isCanBeConsumed = false
   extendsFrom(configurations.runtimeClasspath.get())
   attributes {
