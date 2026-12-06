@@ -85,9 +85,7 @@ docker run -e KAFKA_BOOTSTRAP_SERVERS=kafka:9092 \
 
 Metrics available at `http://localhost:8888/metrics`.
 
-A GraalVM native image (`themoah/klag:native`) starts in ~70-100 ms using ~44 MB RSS,
-versus ~500 ms / ~119 MB for the JVM image — same config, endpoints, and metrics. See
-[Native Image](https://klag.dev/deployment/native-image/).
+A GraalVM native image (`themoah/klag:native`) starts in ~70-100 ms using ~44 MB RSS, versus ~500 ms / ~119 MB for the JVM image. The native and JVM images use the same configuration format and expose the same endpoints and metrics. Amazon MSK IAM authentication requires the JVM image. See [Native Image](https://klag.dev/deployment/native-image/).
 
 ### Helm
 

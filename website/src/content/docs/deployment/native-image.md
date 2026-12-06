@@ -3,9 +3,7 @@ title: Native Image
 description: Run Klag as a GraalVM native binary for ~70-100 ms startup and ~44 MB RSS, ideal for fast scaling and low-footprint deployments.
 ---
 
-Klag publishes a GraalVM **native image** alongside the JVM image. It starts in
-**~70–100 ms using ~44 MB RSS**, versus ~500 ms / ~119 MB for the JVM image, with the
-same config, endpoints, and metrics.
+Klag publishes a GraalVM **native image** alongside the JVM image. It starts in **~70–100 ms using ~44 MB RSS**, versus ~500 ms / ~119 MB for the JVM image. The native and JVM images use the same configuration format and expose the same endpoints and metrics. Amazon MSK IAM authentication requires the JVM image.
 
 ## Run the published image
 
