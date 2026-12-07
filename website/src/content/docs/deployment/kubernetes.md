@@ -31,6 +31,89 @@ helm install klag klag/klag \
   --set kafka.saslJaasConfig="org.apache.kafka.common.security.plain.PlainLoginModule required username='user' password='pass';"
 ```
 
+## With Amazon MSK IAM
+
+Use the JVM image and the IAM bootstrap servers from MSK. Run Klag with AWS
+credentials that have access to the cluster.
+
+For a single MSK cluster, use these Helm values.
+
+```yaml
+kafka:
+  bootstrapServers: "b-1.example.kafka.us-east-1.amazonaws.com:9098"
+  securityProtocol: SASL_SSL
+  saslMechanism: AWS_MSK_IAM
+  saslJaasConfig: 'software.amazon.msk.auth.iam.IAMLoginModule required;'
+extraEnv:
+  - name: KAFKA_SASL_CLIENT_CALLBACK_HANDLER_CLASS
+    value: software.amazon.msk.auth.iam.IAMClientCallbackHandler
+```
+
+When MSK IAM and SCRAM or PLAIN clusters share a deployment, set the IAM configuration only on the MSK entry in `kafka.clusters`. Top-level Kafka settings and `KAFKA_*` variables in `extraEnv` apply as defaults to every cluster. An IAM callback handler set through `extraEnv` also reaches the SCRAM or PLAIN clients and rejects those mechanisms.
+
+```yaml
+kafka:
+  clusters:
+    - name: msk-iam
+      bootstrapServers: "b-1.example.kafka.us-east-1.amazonaws.com:9098"
+      properties:
+        security.protocol: SASL_SSL
+        sasl.mechanism: AWS_MSK_IAM
+        sasl.jaas.config: 'software.amazon.msk.auth.iam.IAMLoginModule required;'
+        sasl.client.callback.handler.class: software.amazon.msk.auth.iam.IAMClientCallbackHandler
+```
+
+### AWS credentials on EKS
+
+With the MSK IAM configuration above, Klag uses the AWS SDK default credential chain. Choose either EKS Pod Identity or IAM roles for service accounts (IRSA). Grant the IAM role the [MSK permissions below](#iam-permissions).
+
+#### EKS Pod Identity
+
+Enable EKS Pod Identity on the cluster and configure an IAM role for Pod Identity. Set the service account name in the Klag Helm values. [EKS Pod Identity setup](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html)
+
+```yaml
+serviceAccount:
+  name: klag
+```
+
+Before deploying Klag, create a Pod Identity association for that service account. Use the namespace where you deploy Klag. This example uses `monitoring`.
+
+```bash
+aws eks create-pod-identity-association \
+  --region '<aws-region>' \
+  --cluster-name '<eks-cluster-name>' \
+  --namespace monitoring \
+  --service-account klag \
+  --role-arn 'arn:aws:iam::<account-id>:role/<role-name>'
+```
+
+#### IAM roles for service accounts (IRSA)
+
+Configure the IAM role to trust the Klag service account in its namespace, then set the role ARN in the Helm values. [IRSA setup](https://docs.aws.amazon.com/eks/latest/userguide/associate-service-account-role.html)
+
+```yaml
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::<account-id>:role/<role-name>"
+```
+
+### IAM permissions
+
+Grant the Klag IAM role these permissions on the corresponding MSK resource ARNs.
+
+| Resource | IAM actions |
+| --- | --- |
+| Cluster | `kafka-cluster:Connect`, `kafka-cluster:DescribeCluster` |
+| Monitored topics | `kafka-cluster:DescribeTopic` |
+| Monitored consumer groups | `kafka-cluster:DescribeGroup` |
+
+If `kafka-cluster:DescribeGroup` is scoped to specific consumer groups, set
+`metrics.groupFilter` to match the groups covered by the IAM policy. In a
+multi-cluster Helm deployment, set `kafka.clusters[].groupFilter` on the MSK
+cluster entry.
+
+MSK authorizes IAM identities through IAM policies. See the [MSK IAM action reference](https://docs.aws.amazon.com/msk/latest/developerguide/kafka-actions.html).
+
 ## From a local checkout (development)
 
 ```bash
@@ -111,12 +194,7 @@ memory for your group and partition count, then raise requests or limits before 
 
 ### Multiple Kafka clusters
 
-One process can scrape several Kafka clusters. Set `kafka.clusters` with a unique
-`name` and `bootstrapServers` per entry. Shared SASL/SSL still come from
-`kafka.existingSecret` (or `kafka.saslJaasConfig`) and apply to every cluster.
-Distinct per-cluster credentials are not supported. Do not put JAAS, SSL passwords,
-or other secrets in `clusters[].properties`: Helm renders `kafka.clusters` as the
-plaintext `KAFKA_CLUSTERS` env value.
+One process can scrape several Kafka clusters. Set `kafka.clusters` with a unique `name` and `bootstrapServers` per entry. Shared SASL/SSL settings apply as defaults to every cluster. Use `clusters[].properties` for non-secret overrides and `kafka.existingSecret` for shared credentials. Helm renders `kafka.clusters` as the plaintext `KAFKA_CLUSTERS` env value, so keep passwords and other secrets in the Secret.
 
 ```yaml
 kafka:

@@ -25,7 +25,7 @@ resolves but advertises unreachable broker hostnames shows up as `/readyz` 503 w
 | TLS only | `SSL` | — | truststore if the CA is private |
 | SASL over plaintext | `SASL_PLAINTEXT` | `PLAIN` or `SCRAM-SHA-512` | JAAS |
 | SASL over TLS (Confluent Cloud, most prod) | `SASL_SSL` | `PLAIN` or `SCRAM-SHA-512` | JAAS |
-| MSK IAM | **unsupported** | — | see below |
+| MSK IAM (JVM) | `SASL_SSL` | `AWS_MSK_IAM` | AWS credentials, JAAS, IAM callback |
 
 JAAS strings:
 
@@ -73,10 +73,17 @@ Anything else the Kafka client supports works through the generic mapping: `KAFK
 
 ### MSK
 
-SASL/SCRAM and TLS MSK clusters work like any other. **IAM auth does not** — the
-`aws-msk-iam-auth` login module is not on Klag's classpath, so
-`AWS_MSK_IAM`/`sasl.client.callback.handler.class` cannot resolve. Use SCRAM credentials
-from Secrets Manager, or unauthenticated TLS inside the VPC.
+For IAM authentication, use the JVM image or release JAR with the MSK IAM
+bootstrap brokers and AWS credentials authorized to access the cluster.
+
+Set `KAFKA_SECURITY_PROTOCOL=SASL_SSL` and `KAFKA_SASL_MECHANISM=AWS_MSK_IAM`.
+Set `KAFKA_SASL_JAAS_CONFIG` to
+`software.amazon.msk.auth.iam.IAMLoginModule required;` and
+`KAFKA_SASL_CLIENT_CALLBACK_HANDLER_CLASS` to
+`software.amazon.msk.auth.iam.IAMClientCallbackHandler`.
+See the [Helm example and IAM permissions](https://klag.dev/deployment/kubernetes/#with-amazon-msk-iam).
+
+For the native image, use a SASL/SCRAM or TLS listener.
 
 ## ACLs
 
