@@ -62,7 +62,7 @@ curl -X POST "https://api.datadoghq.com/api/v1/dashboard" \
   --data @dashboard/datadog-dashboard.json
 ```
 
-See the [Datadog integration docs](https://github.com/themoah/klag/blob/main/website/src/content/docs/integrations/datadog.md)
+See the [Datadog integration docs](https://klag.dev/integrations/datadog)
 for end-to-end setup, including `DD_API_KEY`, `DD_SITE`, Helm Secret wiring, and the
 metric-name mapping used by the dashboard queries.
 

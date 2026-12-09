@@ -87,7 +87,7 @@ For repeatable provisioning (CI, Terraform, etc.) use the
 [Create Dashboard API](https://docs.datadoghq.com/api/latest/dashboards/#create-dashboard):
 
 ```bash
-curl -X POST "https://api.datadoghq.com/api/v1/dashboard" \
+curl -X POST "https://api.${DD_SITE:-datadoghq.com}/api/v1/dashboard" \
   -H "Content-Type: application/json" \
   -H "DD-API-KEY: ${DD_API_KEY}" \
   -H "DD-APPLICATION-KEY: ${DD_APP_KEY}" \
