@@ -78,12 +78,12 @@ with one cached `listTopics()` per cycle; absent topics are treated as deleted (
 in 1–2 cycles). Cost: asymmetric ACLs (offsets readable, topic not) look like deletion.
 A failed `listTopics` must propagate, never fall through unfiltered.
 
-**Partial cycles skip cleanup but still publish the MCP snapshot.** A permanently failing
-group (ACL gap, wedged coordinator) freezes stale-gauge cleanup indefinitely — deliberate
-(cleaning against an incomplete key set deletes live series), documented in troubleshooting,
-fixed by ACL or `METRICS_GROUP_EXCLUDE`. The snapshot is exempt so agents don't read
-hours-old data while `/metrics` stays current; an *empty* snapshot is not published, since
-wiping the agent view is worse than a stale one.
+**Partial cycles hold the failed groups' series and clean up the rest.** Cleaning against
+the cycle's incomplete key set alone would delete live series, so the failed groups'
+previous keys are added back first (`holdFailedGroups`); a failed group keeps its last good
+values while every other group's stale series are retired. The MCP snapshot still publishes
+on a partial cycle; an *empty* snapshot is not published, since wiping the agent view is
+worse than a stale one.
 
 ## Agent onboarding plugin
 
@@ -196,7 +196,6 @@ Each group snapshot also carries a **basic lag trend** (`growing`/`shrinking`/`s
 consumers** (lag > 0 but committed offset frozen), and **size skew** on consumed topics
 (ratio ≥ 2.0 when `DATA_SKEW_ENABLED`). `get_consumer_group_lag`/`find_lagging_groups`
 also expose `commitStalenessSeconds` (max across the group's lagging topics; -1 when none).
-See `docs/superpowers/specs/2026-06-01-mcp-support-design.md`.
 
 **Logging:** `LOG_LEVEL`, `LOG_LEVEL_KLAG` (falls back to `LOG_LEVEL`, then `INFO`), `LOG_LEVEL_KAFKA`, `LOG_LEVEL_HEALTH`, `LOG_LEVEL_METRICS`, `LOG_LEVEL_KAFKA_CLIENT` (Apache kafka-clients, default `INFO`), `LOG_LEVEL_KAFKA_LIST_OFFSETS_HANDLER` (Apache `ListOffsetsHandler`, default `ERROR` — silences the redundant per-scrape MAX_TIMESTAMP WARN on Kafka <3.0; raise to `WARN`/`DEBUG` when investigating other listOffsets issues)
 
@@ -317,7 +316,8 @@ A pre-built comprehensive Grafana dashboard is available in `dashboard/demo-dash
 - JVM Memory Allocation Rate
 - JVM Loaded Classes
 
-WHEN ADDING A NEW METRIC ALWAYS UPDATE GRAFANA DASHBOARD !
+When you add a metric, add a panel for it to `dashboard/demo-dashboard.json` and add it to the
+metrics tables here and in `website/src/content/docs/metrics/`, so the dashboard and docs stay complete.
 
 **Import to Grafana Cloud:**
 1. Navigate to Grafana → Dashboards → Import
@@ -334,4 +334,4 @@ WHEN ADDING A NEW METRIC ALWAYS UPDATE GRAFANA DASHBOARD !
 
 - Async ops return `Future<T>`, Java 21 records for DTOs, SLF4J+Logback logging
 - Config priority: classpath → external file → env vars
-- Bump up the version in @build.gradle.kts after each minor or major change.
+- One version bump in `build.gradle.kts` per PR that changes the application; docs-only changes don't bump.

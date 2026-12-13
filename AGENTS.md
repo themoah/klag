@@ -8,7 +8,7 @@ code; this file is the short version plus the rules that are easy to violate.
 
 **Klag** — a Kafka consumer lag exporter. Java 21 on Vert.x 4.5.34, Micrometer for metrics,
 Apache-2.0. It polls Kafka's AdminClient read-only and exports lag and derived signals to
-Prometheus, Datadog, or OTLP. Docs: https://klag.dev (machine-readable at
+Prometheus, Datadog, OTLP, or StatsD. Docs: https://klag.dev (machine-readable at
 https://klag.dev/llms.txt).
 
 Are you trying to *use* Klag rather than develop it — install it, connect it, read its
