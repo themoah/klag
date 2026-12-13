@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Instructions for AI coding agents working in this repository (Claude Code reads this file
-too; there is deliberately no `CLAUDE.md`). The first sections are the rules that are easy to
+too; there is deliberately no `CLAUDE.md`. If you keep a personal `CLAUDE.local.md`, put
+`@AGENTS.md` in it so this file still loads). The first sections are the rules that are easy to
 violate; the rest is the full reference — architecture, every environment variable, every
 metric.
 
@@ -20,7 +21,8 @@ documentation MCP server at `https://klag.dev/mcp`.
 ## Build and test
 
 Java 21 required (`sdk use java 21.0.9-tem`). Use `./gradlew` locally; CI calls `gradle`
-directly, as no wrapper JAR is committed.
+directly, as no wrapper JAR is committed. In a fresh clone, run `gradle wrapper` once to
+generate it; `./gradlew run`'s hot reload also calls `./gradlew`.
 
 ```bash
 ./gradlew compileJava
