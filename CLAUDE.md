@@ -78,6 +78,15 @@ with one cached `listTopics()` per cycle; absent topics are treated as deleted (
 in 1–2 cycles). Cost: asymmetric ACLs (offsets readable, topic not) look like deletion.
 A failed `listTopics` must propagate, never fall through unfiltered.
 
+**One bad partition or group must not fail the batch.** The Vert.x wrapper resolves
+`listOffsets` and `describeConsumerGroups` via `.all()`. So leaderless partitions are
+dropped before `listOffsets` (series retire, WARN logged). Leader loss must not look like
+progress: commit freshness sums *all* committed offsets, including offline partitions', and lag
+velocity restarts its history when a topic's reported partitions change
+(`MetricsCollectorOfflinePartitionTest`). A failed batched describe is
+retried per group (in `KAFKA_MAX_CONCURRENT_GROUPS` waves, `MetricsCollector#describeGroups`);
+groups still undescribed are treated as failed groups (held).
+
 **Partial cycles skip cleanup but still publish the MCP snapshot.** A permanently failing
 group (ACL gap, wedged coordinator) freezes stale-gauge cleanup indefinitely — deliberate
 (cleaning against an incomplete key set deletes live series), documented in troubleshooting,
@@ -243,7 +252,7 @@ OTEL_RESOURCE_ATTRIBUTES=environment=development,cluster=local
 - `STATSD_PORT` (8125) - StatsD agent UDP port; must be 1-65535
 - `STATSD_FLAVOR` (datadog) - Line protocol: `datadog` (DogStatsD), `telegraf`, `sysdig`, or `etsy`. `etsy` has no tags, so tags are folded into metric names (warning logged).
 
-All three are `Env`-backed (`-DSTATSD_HOST` / `-Dstatsd.host` work). Invalid port or flavor logs a warning and falls back to the default. Transport is UDP (fire-and-forget: a missing agent never blocks or fails Klag). Gauges are sent every 10s (Micrometer's polling frequency) though values change once per `METRICS_INTERVAL_MS`. Tag volume matters for Datadog custom-metric billing; `CONSUMER_MEMBER_LABELS_ENABLED=false` cuts it.
+All three are `Env`-backed (`-DSTATSD_HOST` / `-Dstatsd.host` work). A `MeterFilter` on the StatsD registry replaces `|`, `,`, `#`, CR, LF in tag values with `_` (Micrometer 1.16.6 escapes none of them, so a crafted group ID could inject tags or lines). Invalid port or flavor logs a warning and falls back to the default. Transport is UDP (fire-and-forget: a missing agent never blocks or fails Klag). Gauges are sent every 10s (Micrometer's polling frequency) though values change once per `METRICS_INTERVAL_MS`. Tag volume matters for Datadog custom-metric billing; `CONSUMER_MEMBER_LABELS_ENABLED=false` cuts it.
 
 ## Metrics Exposed
 

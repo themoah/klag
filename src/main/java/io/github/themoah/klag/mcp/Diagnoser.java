@@ -92,16 +92,22 @@ public final class Diagnoser {
   }
 
   private static void addStateFinding(GroupSnapshot g, List<Finding> findings) {
-    switch (g.state()) {
-      case DEAD -> findings.add(new Finding(Severity.CRITICAL, "Group is DEAD",
-        "The consumer group no longer exists or has no offsets/members. Consumers are not running."));
-      case EMPTY -> findings.add(new Finding(Severity.WARNING, "No active members",
-        "Group has committed offsets but no consumers are attached. Likely all consumers are down."));
-      case PREPARING_REBALANCE, COMPLETING_REBALANCE -> findings.add(new Finding(Severity.INFO, "Rebalancing",
-        "Group is rebalancing; lag may spike transiently while partitions are reassigned."));
-      case UNKNOWN -> findings.add(new Finding(Severity.INFO, "State unknown",
-        "Could not determine group state from the last collection."));
-      default -> { /* STABLE: healthy baseline, no finding */ }
+    // An expression with no default, so a State added without a case here fails to compile.
+    Finding finding = switch (g.state()) {
+      case DEAD -> new Finding(Severity.CRITICAL, "Group is DEAD",
+        "The consumer group no longer exists or has no offsets/members. Consumers are not running.");
+      case EMPTY -> new Finding(Severity.WARNING, "No active members",
+        "Group has committed offsets but no consumers are attached. Likely all consumers are down.");
+      // ASSIGNING/RECONCILING are the KIP-848 (consumer protocol) rebalance states.
+      case PREPARING_REBALANCE, COMPLETING_REBALANCE, ASSIGNING, RECONCILING ->
+        new Finding(Severity.INFO, "Rebalancing",
+          "Group is rebalancing; lag may spike transiently while partitions are reassigned.");
+      case UNKNOWN -> new Finding(Severity.INFO, "State unknown",
+        "Could not determine group state from the last collection.");
+      case STABLE -> null; // healthy baseline, no finding
+    };
+    if (finding != null) {
+      findings.add(finding);
     }
   }
 

@@ -178,6 +178,24 @@ class MicrometerConfigStatsdTest {
     }
   }
 
+  @Test
+  void tagValuesCannotInjectStatsdTagsOrLines() {
+    MeterRegistry registry = MicrometerConfig.createRegistry("statsd");
+    try {
+      Gauge.builder("klag.consumer.lag", new AtomicLong(1), AtomicLong::get)
+        .tags("consumer_group", "g,env:prod|#x\r\nfake.metric:1|c", "topic", "orders")
+        .strongReference(true)
+        .register(registry);
+
+      Gauge gauge = registry.find("klag.consumer.lag").gauge();
+      assertNotNull(gauge);
+      assertEquals("g_env:prod__x__fake.metric:1_c", gauge.getId().getTag("consumer_group"));
+      assertEquals("orders", gauge.getId().getTag("topic"));
+    } finally {
+      registry.close();
+    }
+  }
+
   /**
    * Reads packets until one holds a matching line (a packet may carry several lines), or
    * returns null once the socket times out.

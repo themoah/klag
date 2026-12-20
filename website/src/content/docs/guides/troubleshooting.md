@@ -70,6 +70,21 @@ METRICS_GROUP_EXCLUDE=
 Then add patterns back one at a time. Excludes run after includes. See
 [Group Filtering](/configuration/group-filtering/).
 
+## Lag series for one partition disappear
+
+**Likely cause:** The partition is offline (no leader). Klag skips partitions without a
+leader before fetching log offsets, so one offline partition cannot time out the offset
+fetch for the whole cluster. The log carries
+`Skipping N offline partition(s) with no leader this cycle: [<topic>-<partition>]`. The
+partition's series retire within 1-2 cycles and come back once a leader is elected.
+
+Topic-level lag excludes the offline partition, so `klag.consumer.lag.sum` drops while it is
+down. Lag velocity for the topic restarts and is reported again after three cycles. Commit
+staleness keeps counting.
+
+**Fix:** Restore the partition's leader by bringing its replicas' brokers back. Alert on
+the broker's `OfflinePartitionsCount`; klag has no series for an offline partition.
+
 ## Old series never disappear from `/metrics`
 
 **Likely cause:** The series belong to a group that fails every cycle, for example because
@@ -77,7 +92,8 @@ of a missing group `DESCRIBE` ACL or a wedged coordinator. Klag holds that group
 good series instead of deleting them, along with the topic series of topics no other group
 reports, for as long as the failure lasts. Series of every other group and topic are still
 cleaned up each cycle. The log carries
-`Failed to collect lag for group <id> (skipped this cycle)` and
+`Failed to collect lag for group <id> (skipped this cycle)` (or
+`Failed to describe group <id> (skipped this cycle)`) and
 `Collection cycle was partial` every interval.
 
 This is deliberate: stale values beat deleting the series of a group that may only be

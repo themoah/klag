@@ -2,11 +2,14 @@ package io.github.themoah.klag.metrics;
 
 import io.github.themoah.klag.config.Env;
 import io.micrometer.core.instrument.Clock;
+import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.binder.jvm.JvmGcMetrics;
 import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics;
 import io.micrometer.core.instrument.binder.jvm.JvmThreadMetrics;
 import io.micrometer.core.instrument.binder.system.ProcessorMetrics;
+import io.micrometer.core.instrument.config.MeterFilter;
 import io.micrometer.datadog.DatadogConfig;
 import io.micrometer.datadog.DatadogMeterRegistry;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
@@ -19,9 +22,11 @@ import io.micrometer.statsd.StatsdConfig;
 import io.micrometer.statsd.StatsdFlavor;
 import io.micrometer.statsd.StatsdMeterRegistry;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -244,8 +249,37 @@ public final class MicrometerConfig {
     }
     log.info("StatsD registry created - endpoint: {}:{}, flavor: {}",
              config.host(), config.port(), config.flavor());
-    return new StatsdMeterRegistry(config, Clock.SYSTEM);
+    StatsdMeterRegistry registry = new StatsdMeterRegistry(config, Clock.SYSTEM);
+    registry.config().meterFilter(STATSD_TAG_VALUE_SANITIZER);
+    return registry;
   }
+
+  /** StatsD line-protocol delimiters: tag separator, field separator, tag block, line breaks. */
+  private static final Pattern STATSD_UNSAFE = Pattern.compile("[|,#\\r\\n]");
+
+  /**
+   * Replaces StatsD delimiters in tag values with {@code _}. Group IDs and client IDs are chosen
+   * by Kafka clients, and Micrometer's DogStatsD line builder (1.16.6) escapes none of these, so
+   * a group named {@code x,env:prod} or {@code x\nfake.metric:1|c} would inject tags or whole
+   * metric lines. Prometheus/OTLP/Datadog-HTTP encode values themselves and need no filter.
+   *
+   * <p>ponytail: a partial cycle holds a failed group's series by matching its raw group name, so
+   * under StatsD a group whose name contains one of these characters is retired, not held. Two
+   * groups that sanitize to the same name (pay,prod / pay_prod) share one meter. Both are rare;
+   * keep the raw name per gauge if either ever matters.
+   */
+  static final MeterFilter STATSD_TAG_VALUE_SANITIZER = new MeterFilter() {
+    @Override
+    public Meter.Id map(Meter.Id id) {
+      List<Tag> tags = id.getTags();
+      if (tags.stream().noneMatch(t -> STATSD_UNSAFE.matcher(t.getValue()).find())) {
+        return id;
+      }
+      return id.replaceTags(tags.stream()
+        .map(t -> Tag.of(t.getKey(), STATSD_UNSAFE.matcher(t.getValue()).replaceAll("_")))
+        .toList());
+    }
+  };
 
   /**
    * Reads StatsD settings once via {@link Env}, so -D properties work and invalid values
