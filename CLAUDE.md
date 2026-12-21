@@ -252,7 +252,7 @@ OTEL_RESOURCE_ATTRIBUTES=environment=development,cluster=local
 - `STATSD_PORT` (8125) - StatsD agent UDP port; must be 1-65535
 - `STATSD_FLAVOR` (datadog) - Line protocol: `datadog` (DogStatsD), `telegraf`, `sysdig`, or `etsy`. `etsy` has no tags, so tags are folded into metric names (warning logged).
 
-All three are `Env`-backed (`-DSTATSD_HOST` / `-Dstatsd.host` work). A `MeterFilter` on the StatsD registry replaces `|`, `,`, `#`, CR, LF in tag values with `_` (Micrometer 1.16.6 escapes none of them, so a crafted group ID could inject tags or lines). Invalid port or flavor logs a warning and falls back to the default. Transport is UDP (fire-and-forget: a missing agent never blocks or fails Klag). Gauges are sent every 10s (Micrometer's polling frequency) though values change once per `METRICS_INTERVAL_MS`. Tag volume matters for Datadog custom-metric billing; `CONSUMER_MEMBER_LABELS_ENABLED=false` cuts it.
+All three are `Env`-backed (`-DSTATSD_HOST` / `-Dstatsd.host` work). A `MeterFilter` on the StatsD registry percent-encodes `%`, `|`, `,`, `#`, CR, LF in tag values (`,` → `%2C`; Micrometer 1.16.6 escapes none of them, so a crafted group ID could inject tags or lines). The encoding is reversible so distinct groups never share a meter, and `holdGauges` matches the tags as reported, not the encoded meter tags. Invalid port or flavor logs a warning and falls back to the default. Transport is UDP (fire-and-forget: a missing agent never blocks or fails Klag). Gauges are sent every 10s (Micrometer's polling frequency) though values change once per `METRICS_INTERVAL_MS`. Tag volume matters for Datadog custom-metric billing; `CONSUMER_MEMBER_LABELS_ENABLED=false` cuts it.
 
 ## Metrics Exposed
 

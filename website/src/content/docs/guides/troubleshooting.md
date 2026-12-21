@@ -80,7 +80,8 @@ partition's series retire within 1-2 cycles and come back once a leader is elect
 
 Topic-level lag excludes the offline partition, so `klag.consumer.lag.sum` drops while it is
 down. Lag velocity for the topic restarts and is reported again after three cycles. Commit
-staleness keeps counting.
+staleness is reported only while a partition of the topic with a leader has lag. If every
+partition of the topic is offline, no staleness value is reported until a leader returns.
 
 **Fix:** Restore the partition's leader by bringing its replicas' brokers back. Alert on
 the broker's `OfflinePartitionsCount`; klag has no series for an offline partition.

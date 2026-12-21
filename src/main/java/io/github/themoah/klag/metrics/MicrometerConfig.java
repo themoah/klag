@@ -254,19 +254,21 @@ public final class MicrometerConfig {
     return registry;
   }
 
-  /** StatsD line-protocol delimiters: tag separator, field separator, tag block, line breaks. */
-  private static final Pattern STATSD_UNSAFE = Pattern.compile("[|,#\\r\\n]");
+  /**
+   * StatsD line-protocol delimiters (field separator, tag separator, tag block, line breaks),
+   * plus {@code %}, the escape character itself, so the encoding stays reversible.
+   */
+  private static final Pattern STATSD_UNSAFE = Pattern.compile("[%|,#\\r\\n]");
 
   /**
-   * Replaces StatsD delimiters in tag values with {@code _}. Group IDs and client IDs are chosen
-   * by Kafka clients, and Micrometer's DogStatsD line builder (1.16.6) escapes none of these, so
-   * a group named {@code x,env:prod} or {@code x\nfake.metric:1|c} would inject tags or whole
-   * metric lines. Prometheus/OTLP/Datadog-HTTP encode values themselves and need no filter.
+   * Percent-encodes StatsD delimiters in tag values ({@code ,} becomes {@code %2C}). Group IDs
+   * and client IDs are chosen by Kafka clients, and Micrometer's DogStatsD line builder (1.16.6)
+   * escapes none of these, so a group named {@code x,env:prod} or {@code x\nfake.metric:1|c}
+   * would inject tags or whole metric lines. Prometheus/OTLP/Datadog-HTTP encode values
+   * themselves and need no filter.
    *
-   * <p>ponytail: a partial cycle holds a failed group's series by matching its raw group name, so
-   * under StatsD a group whose name contains one of these characters is retired, not held. Two
-   * groups that sanitize to the same name (pay,prod / pay_prod) share one meter. Both are rare;
-   * keep the raw name per gauge if either ever matters.
+   * <p>Reversible on purpose: a lossy replacement maps {@code pay,prod} and {@code pay_prod} to
+   * one meter, which exports only one group's value and is removed when either group goes stale.
    */
   static final MeterFilter STATSD_TAG_VALUE_SANITIZER = new MeterFilter() {
     @Override
@@ -276,7 +278,8 @@ public final class MicrometerConfig {
         return id;
       }
       return id.replaceTags(tags.stream()
-        .map(t -> Tag.of(t.getKey(), STATSD_UNSAFE.matcher(t.getValue()).replaceAll("_")))
+        .map(t -> Tag.of(t.getKey(), STATSD_UNSAFE.matcher(t.getValue())
+          .replaceAll(m -> String.format(Locale.ROOT, "%%%02X", (int) m.group().charAt(0)))))
         .toList());
     }
   };

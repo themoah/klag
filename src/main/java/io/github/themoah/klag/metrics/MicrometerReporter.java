@@ -17,6 +17,7 @@ import io.github.themoah.klag.model.UnderReplicatedPartition;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.Tags;
 import io.vertx.core.Future;
 import java.util.HashMap;
@@ -49,8 +50,9 @@ public class MicrometerReporter {
   /**
    * Holds the mutable gauge value together with the Micrometer {@link Meter} so stale cleanup
    * can remove from the registry in O(1) without scanning {@code registry.getMeters()}.
+   * {@code tags} are the tags as reported, before any registry meter filter rewrites them.
    */
-  private record HeldGauge(AtomicLong value, Meter meter) {}
+  private record HeldGauge(AtomicLong value, Meter meter, Tags tags) {}
 
   public MicrometerReporter(MeterRegistry registry) {
     this(registry, true);
@@ -505,7 +507,7 @@ public class MicrometerReporter {
       Meter meter = Gauge.builder(name, newValue, AtomicLong::get)
         .tags(tags)
         .register(registry);
-      return new HeldGauge(newValue, meter);
+      return new HeldGauge(newValue, meter, tags);
     });
     held.value().set(value);
     return key;
@@ -555,7 +557,8 @@ public class MicrometerReporter {
   /**
    * Adds existing gauges to {@code activeKeys} so {@link #cleanupStaleGauges} holds them: every
    * gauge of a group in {@code groups}, and every gauge without a consumer group whose topic
-   * is in {@code topics}. Used for groups that failed a collection cycle.
+   * is in {@code topics}. Used for groups that failed a collection cycle. Matches the tags as
+   * reported, since a registry filter (StatsD) may have rewritten the meter's own tags.
    *
    * @param groups consumer groups whose series are held
    * @param topics topics whose series without a consumer group are held
@@ -563,13 +566,20 @@ public class MicrometerReporter {
    */
   public void holdGauges(Set<String> groups, Set<String> topics, Set<String> activeKeys) {
     gauges.forEach((key, held) -> {
-      Meter.Id id = held.meter().getId();
-      String group = id.getTag("consumer_group");
-      String topic = id.getTag("topic");
+      String group = tagValue(held.tags(), "consumer_group");
+      String topic = tagValue(held.tags(), "topic");
       if (group != null ? groups.contains(group) : topic != null && topics.contains(topic)) {
         activeKeys.add(key);
       }
     });
+  }
+
+  private static String tagValue(Tags tags, String key) {
+    return tags.stream()
+      .filter(t -> t.getKey().equals(key))
+      .map(Tag::getValue)
+      .findFirst()
+      .orElse(null);
   }
 
   private void removeGauge(String key) {

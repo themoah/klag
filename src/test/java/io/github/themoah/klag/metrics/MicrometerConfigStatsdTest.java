@@ -189,7 +189,8 @@ class MicrometerConfigStatsdTest {
 
       Gauge gauge = registry.find("klag.consumer.lag").gauge();
       assertNotNull(gauge);
-      assertEquals("g_env:prod__x__fake.metric:1_c", gauge.getId().getTag("consumer_group"));
+      assertEquals("g%2Cenv:prod%7C%23x%0D%0Afake.metric:1%7Cc",
+        gauge.getId().getTag("consumer_group"));
       assertEquals("orders", gauge.getId().getTag("topic"));
     } finally {
       registry.close();
