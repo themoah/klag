@@ -159,6 +159,7 @@ public class KafkaClientServiceImpl implements KafkaClientService {
     log.debug("Getting log end offsets for {} topics", topics.size());
 
     return describePartitions(topics)
+      .map(KafkaClientServiceImpl::withoutOfflinePartitions)
       .compose(partitionsByTopic -> {
         if (partitionsByTopic.isEmpty()) {
           // Topics were requested and none came back with metadata: that is blindness, not
@@ -230,6 +231,37 @@ public class KafkaClientServiceImpl implements KafkaClientService {
   }
 
   /**
+   * Drops partitions that have no leader before they reach {@code listOffsets}.
+   *
+   * <p>The Vert.x wrapper resolves {@code listOffsets} through {@code ListOffsetsResult.all()},
+   * and Kafka retries an offline partition until the API timeout before failing it — which
+   * fails all three batched calls and so the whole cycle, freezing every series in the
+   * cluster over one offline partition. Skipping it here costs only that partition: its series
+   * go missing and are retired in 1-2 cycles, and come back once a leader is elected.
+   */
+  static Map<String, List<PartitionInfo>> withoutOfflinePartitions(
+      Map<String, List<PartitionInfo>> partitionsByTopic) {
+    Map<String, List<PartitionInfo>> online = new HashMap<>();
+    List<String> offline = new ArrayList<>();
+    partitionsByTopic.forEach((topic, partitions) -> {
+      List<PartitionInfo> led = new ArrayList<>(partitions.size());
+      for (PartitionInfo p : partitions) {
+        if (p.leader() < 0) {
+          offline.add(topic + "-" + p.partition());
+        } else {
+          led.add(p);
+        }
+      }
+      online.put(topic, led);
+    });
+    if (!offline.isEmpty()) {
+      log.warn("Skipping {} offline partition(s) with no leader this cycle: {}",
+        offline.size(), offline);
+    }
+    return online;
+  }
+
+  /**
    * Turns the three raw listOffsets responses into {@link PartitionOffsets} grouped by topic.
    *
    * <p>Package-private and static so the offset/timestamp derivation — the MAX_TIMESTAMP
@@ -254,9 +286,9 @@ public class KafkaClientServiceImpl implements KafkaClientService {
         ListOffsetsResultInfo maxTimestampResult = maxTimestampOffsets.get(tp);
         ListOffsetsResultInfo latestOffsetResult = latestOffsets.get(tp);
 
-        // The partition list comes from a separate describeTopics call; a partition can
-        // be missing from a listOffsets response (leaderless partition, partition added
-        // mid-call, per-partition broker error). Skip it instead of NPEing the whole topic.
+        // Defensive: leaderless partitions are filtered out before listOffsets, and a
+        // per-partition error fails the whole call (the wrapper uses .all()), so a missing
+        // entry is unexpected. Skip it instead of NPEing the whole topic.
         if (earliestResult == null || latestOffsetResult == null) {
           log.warn("Missing listOffsets result for {}-{} (earliest={}, latest={}); skipping partition",
             topic, partition.partition(), earliestResult != null, latestOffsetResult != null);

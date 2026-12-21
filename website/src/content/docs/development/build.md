@@ -49,8 +49,8 @@ See [Strimzi](/deployment/strimzi/):
 
 ```bash
 ./scripts/e2e-strimzi-test.sh
-KAFKA_VERSION=4.1.0 ./scripts/e2e-strimzi-test.sh
-./scripts/e2e-strimzi-matrix.sh 4.1.0 4.2.0
+KAFKA_VERSION=4.3.2 ./scripts/e2e-strimzi-test.sh
+./scripts/e2e-strimzi-matrix.sh 4.3.2 4.4.0
 ```
 
 Prerequisites: Docker, k3d, helm, kubectl (`--auto-install` installs via Homebrew). Both

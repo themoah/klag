@@ -52,6 +52,11 @@ public class LagVelocityTracker {
     log.trace("Recorded snapshot for {}:{} - lag={}", consumerGroup, topic, lag);
   }
 
+  /** Forgets a group/topic's samples; velocity is reported again after enough new ones. */
+  public void reset(String consumerGroup, String topic) {
+    histories.remove(makeKey(consumerGroup, topic));
+  }
+
   /**
    * Calculates velocities for all tracked consumer-group/topic pairs.
    */

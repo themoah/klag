@@ -187,7 +187,7 @@ See [OTLP & Grafana Cloud](/integrations/otlp-grafana/).
 |---|---|---|
 | `STATSD_HOST` | `localhost` | Host of the StatsD agent (Datadog Agent, Telegraf, etc.). |
 | `STATSD_PORT` | `8125` | UDP port of the StatsD agent. Must be 1–65535; an invalid value logs a warning and uses `8125`. |
-| `STATSD_FLAVOR` | `datadog` | Line protocol: `datadog` (DogStatsD), `telegraf`, `sysdig`, or `etsy`. `etsy` has no tag support, so tags are folded into metric names. An invalid value logs a warning and uses `datadog`. |
+| `STATSD_FLAVOR` | `datadog` | Line protocol: `datadog` (DogStatsD), `telegraf`, `sysdig`, or `etsy`. `etsy` has no tag support, so tags are folded into metric names. An invalid value logs a warning and uses `datadog`. StatsD delimiters in tag values (pipe, comma, hash, CR, LF) and the percent sign, for example in a consumer group ID, are percent-encoded: `pay,prod` is sent as `pay%2Cprod`. |
 
 Each setting also accepts an exact-name or dotted JVM property (for example
 `-DSTATSD_HOST=agent` or `-Dstatsd.host=agent`). Transport is UDP, so a missing agent

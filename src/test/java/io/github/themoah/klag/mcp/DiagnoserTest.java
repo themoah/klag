@@ -126,6 +126,19 @@ class DiagnoserTest {
     assertTrue(hasFindingContaining(d, "no active"));
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(value = State.class,
+      names = {"PREPARING_REBALANCE", "COMPLETING_REBALANCE", "ASSIGNING", "RECONCILING"})
+  void rebalancingStatesAreInfoNotHealthy(State state) {
+    GroupSnapshot g = group("payments", state, 0,
+      List.of(), List.of(), List.of(), List.of(), List.of());
+
+    Diagnosis d = Diagnoser.diagnose(g);
+
+    assertEquals(Severity.INFO, d.overall());
+    assertTrue(hasFindingContaining(d, "rebalancing"));
+  }
+
   @Test
   void catchingUpReportsTimeToClose() {
     GroupSnapshot g = group("payments", State.STABLE, 2000,

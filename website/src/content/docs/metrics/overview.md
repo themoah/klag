@@ -97,7 +97,8 @@ Partition tags: `consumer_group`, `topic`, `partition`, plus optional member lab
 This metric is reported only while lag is greater than zero, so an idle, caught-up
 consumer is not marked stale. Kafka does not expose a commit timestamp, so Klag observes
 the sum of committed offsets across the group/topic's partitions. Any change to that
-sum, including a rewind, resets the clock. When the group/topic catches up, Klag removes
+sum, including a rewind, resets the clock. A partition losing or regaining its leader does
+not, because its committed offset still counts. When the group/topic catches up, Klag removes
 the baseline; if lag resumes, the next observation establishes a new baseline. Restarting
 Klag also resets observation. This is therefore an inferred signal, not the absolute age
 of the latest Kafka commit. Disable collection with `COMMIT_FRESHNESS_ENABLED=false`. See

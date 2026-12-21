@@ -253,6 +253,38 @@ class MetricsCollectorChunkingTest {
   }
 
   @Test
+  void failedBatchDescribeRetriesPerGroupAndHoldsOnlyTheBadGroup(
+      Vertx vertx, VertxTestContext ctx) {
+    // Unchunked: before the fix one failed describe failed the whole cycle for every group.
+    ChunkedFakeKafka kafka = new ChunkedFakeKafka(
+      Map.of("group-a", "topic-a", "group-c", "topic-c"),
+      Map.of("topic-a", 1, "topic-c", 1));
+    SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    MetricsCollector collector = new MetricsCollector(vertx, kafka,
+      new MicrometerReporter(registry), 60_000, "*", "",
+      new LagVelocityTracker(),
+      new HotPartitionConfig(false, 2.0, 3, 3, 20),
+      new TimeLagConfig(true, 100, 60, 180_000),
+      new ChunkConfig(1, 0));
+
+    collector.collectOnce()
+      .compose(v -> collector.collectOnce())
+      .compose(v -> {
+        kafka.failingGroups = Set.of("group-c");
+        return collector.collectOnce();
+      })
+      .onComplete(ctx.succeeding(v -> ctx.verify(() -> {
+        assertEquals(150.0, registry.find("klag.consumer.lag.sum")
+          .tag("consumer_group", "group-a").gauge().value(), "group-a reports cycle 3");
+        Gauge lagSumC = registry.find("klag.consumer.lag.sum")
+          .tag("consumer_group", "group-c").gauge();
+        assertNotNull(lagSumC, "group-c series must be held, not dropped");
+        assertEquals(100.0, lagSumC.value(), "group-c keeps its last good value (cycle 2)");
+        ctx.completeNow();
+      })));
+  }
+
+  @Test
   void failingGroupHoldsOnlyItsOwnSeries(Vertx vertx, VertxTestContext ctx) {
     // From cycle 4 group-c fails every cycle (ACL gap) and group-b is deleted. The failure
     // must not keep group-b's series alive, and group-c must keep its last good values.

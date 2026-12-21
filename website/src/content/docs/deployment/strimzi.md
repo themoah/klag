@@ -22,18 +22,19 @@ Strimzi `Kafka` resource lives.
 
 A dedicated end-to-end suite installs the Strimzi operator, provisions a real KRaft Kafka
 cluster via Strimzi CRDs, points the chart at the `*-kafka-bootstrap` service, generates
-real lag, and asserts Klag scrapes it. It is verified against Strimzi-managed Kafka
-**4.1.0** and **4.2.0** (the versions the current Strimzi operator supports).
+real lag, and asserts Klag scrapes it. It pins the Strimzi operator to **1.4.0** (override
+with `STRIMZI_VERSION`), and CI runs it against Strimzi-managed Kafka **4.4.0**. The matrix
+script defaults to **4.3.2** and **4.4.0**; Strimzi 1.4.0 supports Kafka 4.3.0 through 4.4.0.
 
 ```bash
 # Single version
 ./scripts/e2e-strimzi-test.sh
 
 # Specific Kafka version
-KAFKA_VERSION=4.1.0 ./scripts/e2e-strimzi-test.sh
+KAFKA_VERSION=4.3.2 ./scripts/e2e-strimzi-test.sh
 
 # Matrix across supported versions
-./scripts/e2e-strimzi-matrix.sh 4.1.0 4.2.0
+./scripts/e2e-strimzi-matrix.sh 4.3.2 4.4.0
 ```
 
 Both e2e suites run in CI on every PR. See [Build from Source](/development/build/) for

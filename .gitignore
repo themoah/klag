@@ -197,3 +197,5 @@ src/main/resources/application.properties
 
 ### Hegel example database ###
 .hegel/
+
+docs/formal-verification/
