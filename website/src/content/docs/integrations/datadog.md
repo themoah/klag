@@ -57,46 +57,95 @@ all Datadog values.
 
 ## Dashboard
 
-Klag ships a pre-built Datadog dashboard —
-[`dashboard/datadog-dashboard.json`](https://github.com/themoah/klag/blob/main/dashboard/datadog-dashboard.json) —
-that mirrors the Grafana `demo-dashboard.json` for the seven core Klag signals:
+Klag ships a pre-built Datadog dashboard,
+[`dashboard/datadog-dashboard.json`](https://github.com/themoah/klag/blob/main/dashboard/datadog-dashboard.json),
+and a [single unnamed-cluster variant](https://github.com/themoah/klag/blob/main/dashboard/datadog-dashboard-single-cluster.json),
+which mirror the Grafana `demo-dashboard.json` for the seven core Klag signals:
 
-- **Consumer Lag by Group** — `sum:klag.consumer.lag` grouped by `consumer_group`.
-- **Lag Velocity by Group** — `klag.consumer.lag.velocity` (unscaled from its ×100 transport form), positive = falling behind.
-- **Consumer Group State** — toplist of `klag.consumer.group.state` by `consumer_group,state`.
+- **Consumer Lag by Group** — `sum:klag.consumer.lag.sum` grouped by `consumer_group`; the metric is already a per-topic aggregate.
+- **Lag Velocity by Group** — sum the topic-level `klag.consumer.lag.velocity` gauges (divide by 100); positive = falling behind. Follows the selected topic.
+- **Consumer Group State History** — `klag.consumer.group.state` by `consumer_group,state`, without ranking by the numeric value. Read the state from its tag; the value counts cumulative transitions, not severity. Old state series may persist for one or two collection intervals.
 - **Commit Staleness** — `klag.consumer.commit.staleness_seconds` by group/topic, with `>300s` and `>900s` markers.
-- **Hot Partitions (Top 20 by Lag)** — toplist of `klag.hot_partition.lag`.
-- **Retention / DLP Percent** — `klag.consumer.lag.retention_percent` (unscaled) by group/topic, with `50%` and `100%` markers.
-- **Under-Replicated Partitions** — `sum:klag.partition.under_replicated` by `topic`.
+- **Hot Partitions (Top 20 by Lag)** — rank the last reported `klag.hot_partition.lag` per group/topic/partition.
+- **Retention / DLP Percent** — topic-level max `klag.consumer.lag.retention_percent` (divide by 100) by group/topic, excluding the per-partition series and preserving max over the rollup; markers at 50% and 100%.
+- **Missing In-Sync Replicas** — `sum:klag.partition.under_replicated` by `topic` counts missing in-sync replicas, not the number of affected partitions.
 
-The dashboard declares three template variables — `cluster_name`, `consumer_group`,
+The named-cluster dashboard declares three template variables — `cluster_name`, `consumer_group`,
 and `topic` — wired to the same Micrometer tags used by the Grafana panels. Each widget
-defaults to a 1h live time window.
+defaults to a 1h live time window. The group-state and replica panels do
+not carry every tag: topic selection does not apply to group-state history,
+and consumer-group selection does not apply to replica metrics.
+
+For live cluster selection, configure `KAFKA_CLUSTER_NAME` for a single
+cluster (or the name of each `KAFKA_CLUSTERS` entry). For an unnamed single-cluster
+installation, import the `datadog-dashboard-single-cluster.json` variant: it
+removes `$cluster_name` from every query and omits that template variable,
+so no cluster tag is required. It is intended for one unnamed cluster only.
+Name your clusters and use the primary dashboard for multi-cluster selection.
+Datadog supports the full `$variable` tag-filter syntax; `$variable.value` is
+only the raw selected value (see [template variables](https://docs.datadoghq.com/dashboards/template_variables/)).
 
 ### Import via the Datadog UI
 
-1. Download [`dashboard/datadog-dashboard.json`](https://github.com/themoah/klag/blob/main/dashboard/datadog-dashboard.json) from the repo.
-2. In Datadog, open **Dashboards → New Dashboard → Import Dashboard JSON**.
-3. Select or drag in the JSON file.
-4. Click **Import Dashboard**. Datadog creates a new dashboard with the seven widgets and the three template variables.
+1. Download [`dashboard/datadog-dashboard.json`](https://github.com/themoah/klag/blob/main/dashboard/datadog-dashboard.json) for named clusters, or [`dashboard/datadog-dashboard-single-cluster.json`](https://github.com/themoah/klag/blob/main/dashboard/datadog-dashboard-single-cluster.json) for one unnamed cluster.
+2. In Datadog, create a blank dashboard.
+3. Open the dashboard's **Configure → Import dashboard JSON** menu.
+4. Select the JSON file and import it. The selected dashboard is replaced with seven widgets and the selected file's template variables.
 5. Adjust the live time window and template variable defaults to fit your environment.
 
 ### Import via the Datadog API
 
-For repeatable provisioning (CI, Terraform, etc.) use the
-[Create Dashboard API](https://docs.datadoghq.com/api/latest/dashboards/#create-dashboard):
+Use the [Create Dashboard API](https://docs.datadoghq.com/api/latest/dashboards/#create-dashboard)
+for the initial creation, and the [Update Dashboard API](https://docs.datadoghq.com/api/latest/dashboards/#update-a-dashboard)
+with the returned dashboard ID for repeatable provisioning.
+
+Run these commands from the repository root in a shell with tracing disabled
+(no `set -x`). Load `DD_API_KEY` and `DD_APP_KEY` securely into the shell
+environment beforehand. Use the public Datadog API hostname for your actual site.
 
 ```bash
-curl -X POST "https://api.${DD_SITE:-datadoghq.com}/api/v1/dashboard" \
-  -H "Content-Type: application/json" \
-  -H "DD-API-KEY: ${DD_API_KEY}" \
-  -H "DD-APPLICATION-KEY: ${DD_APP_KEY}" \
-  --data @dashboard/datadog-dashboard.json
+(
+  set +x
+  set -eu
+  : "${DD_API_KEY:?Set DD_API_KEY}"
+  : "${DD_APP_KEY:?Set DD_APP_KEY}"
+  site="${DD_SITE:-datadoghq.com}"
+  case "$site" in
+    datadoghq.com|us3.datadoghq.com|us5.datadoghq.com|datadoghq.eu|ap1.datadoghq.com|ap2.datadoghq.com|uk1.datadoghq.com|ddog-gov.com|us2.ddog-gov.com) ;;
+    *) printf 'Unsupported DD_SITE\n' >&2; exit 2 ;;
+  esac
+  dashboard_file="${DD_DASHBOARD_FILE:-dashboard/datadog-dashboard.json}"
+  case "$dashboard_file" in
+    dashboard/datadog-dashboard.json|dashboard/datadog-dashboard-single-cluster.json) ;;
+    *) printf 'Invalid DD_DASHBOARD_FILE\n' >&2; exit 2 ;;
+  esac
+  endpoint="https://api.$site/api/v1/dashboard"
+  case "${DD_DASHBOARD_ID:-}" in
+    "") method=POST ;;
+    *[!a-zA-Z0-9_-]*) printf 'Invalid DD_DASHBOARD_ID\n' >&2; exit 2 ;;
+    *) method=PUT; endpoint="$endpoint/$DD_DASHBOARD_ID" ;;
+  esac
+  printf 'header = "DD-API-KEY: %s"\nheader = "DD-APPLICATION-KEY: %s"\n' \
+    "$DD_API_KEY" "$DD_APP_KEY" |
+    curl --disable --fail-with-body --silent --show-error --config - \
+      -X "$method" "$endpoint" \
+      -H "Content-Type: application/json" \
+      --data-binary "@$dashboard_file"
+)
 ```
 
-`DD_APP_KEY` is required for the dashboard API even though metric submission only needs
-`DD_API_KEY`. The endpoint respects `DD_SITE` — use `https://api.datadoghq.eu/api/v1/dashboard`
-for the EU site, etc.
+Set `DD_DASHBOARD_FILE=dashboard/datadog-dashboard-single-cluster.json` to
+provision the single-cluster variant instead of the named-cluster dashboard.
+The initial POST creates a dashboard; save the returned `id` (and set
+`DD_DASHBOARD_ID` to it) before re-running to update that dashboard with PUT.
+A timed-out POST may have succeeded: check the dashboard list before retrying.
+Serialize initial creation across concurrent provisioning jobs. Use only the
+ID of the dashboard you intend to replace. Passing credentials through curl
+configuration on stdin keeps them out of curl's command-line arguments; do
+not run with shell tracing or curl's verbose/trace flags.
+
+`DD_APP_KEY` is required for the dashboard API even though metric submission
+only needs `DD_API_KEY`.
 
 ### Metric name mapping
 

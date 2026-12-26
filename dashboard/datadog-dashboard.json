@@ -1,6 +1,6 @@
 {
   "title": "Klag — Kafka Lag Monitoring",
-  "description": "Datadog dashboard for Klag (https://github.com/themoah/klag). Mirrors the Grafana demo-dashboard.json: lag by consumer group, lag velocity, consumer group state, commit staleness, hot partitions, retention / DLP percent, and under-replicated partitions. Requires METRICS_REPORTER=datadog and DD_API_KEY to be set on the Klag instance. Metric names follow Micrometer→Datadog dotted convention (e.g. klag.consumer.lag with tags consumer_group, topic, partition, plus cluster_name when KAFKA_CLUSTER_NAME is set).",
+  "description": "Datadog dashboard for Klag (https://github.com/themoah/klag). Mirrors the Grafana demo-dashboard.json: lag by consumer group, lag velocity, consumer group state history, commit staleness, hot partitions, retention / DLP percent, and missing in-sync replicas by topic. Requires METRICS_REPORTER=datadog and DD_API_KEY to be set on the Klag instance. Metric names follow Micrometer→Datadog dotted convention (e.g. klag.consumer.lag with tags consumer_group, topic, partition, plus cluster_name when KAFKA_CLUSTER_NAME is set).",
   "layout_type": "ordered",
   "is_read_only": false,
   "notify_list": [],
@@ -56,13 +56,7 @@
               "palette": "warm",
               "line_type": "solid",
               "line_width": "normal"
-            },
-            "metadata": [
-              {
-                "expression": "sum:klag.consumer.lag by {consumer_group}",
-                "alias_name": "lag (messages)"
-              }
-            ]
+            }
           }
         ],
         "yaxis": {
@@ -85,19 +79,13 @@
         "legend_size": "auto",
         "requests": [
           {
-            "q": "(sum:klag.consumer.lag.velocity{$cluster_name,$consumer_group} by {consumer_group}) / 100",
+            "q": "(sum:klag.consumer.lag.velocity{$cluster_name,$consumer_group,$topic} by {consumer_group}) / 100",
             "display_type": "line",
             "style": {
               "palette": "cool",
               "line_type": "solid",
               "line_width": "normal"
-            },
-            "metadata": [
-              {
-                "expression": "klag.consumer.lag.velocity / 100",
-                "alias_name": "messages/sec"
-              }
-            ]
+            }
           }
         ],
         "yaxis": {
@@ -120,18 +108,27 @@
     {
       "id": 3,
       "definition": {
-        "title": "Consumer Group State — Top 50 by State-Change Activity",
-        "type": "toplist",
+        "title": "Consumer Group State History (state tag; value = transition count)",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_size": "auto",
         "requests": [
           {
-            "q": "top_k(avg:klag.consumer.group.state{$cluster_name,$consumer_group} by {consumer_group,state}, 50)",
+            "q": "max:klag.consumer.group.state{$cluster_name,$consumer_group} by {consumer_group,state}",
+            "display_type": "line",
             "style": {
-              "palette": "orange_to_red",
+              "palette": "classic",
               "line_type": "solid",
               "line_width": "normal"
             }
           }
         ],
+        "yaxis": {
+          "scale": "linear",
+          "label": "cumulative state changes",
+          "include_zero": true
+        },
+        "markers": [],
         "time": {
           "live_span": "1h"
         }
@@ -152,13 +149,7 @@
               "palette": "classic",
               "line_type": "solid",
               "line_width": "normal"
-            },
-            "metadata": [
-              {
-                "expression": "klag.consumer.commit.staleness_seconds",
-                "alias_name": "staleness (s)"
-              }
-            ]
+            }
           }
         ],
         "yaxis": {
@@ -173,8 +164,8 @@
             "display_type": "warning"
           },
           {
-            "label": "stuck (>300s)",
-            "value": "y = 300",
+            "label": "critical (>900s)",
+            "value": "y = 900",
             "display_type": "error"
           }
         ],
@@ -190,7 +181,7 @@
         "type": "toplist",
         "requests": [
           {
-            "q": "top_k(avg:klag.hot_partition.lag{$cluster_name,$consumer_group,$topic} by {consumer_group,topic,partition}, 20)",
+            "q": "top(max:klag.hot_partition.lag{$cluster_name,$consumer_group,$topic} by {consumer_group,topic,partition}, 20, 'last', 'desc')",
             "style": {
               "palette": "purple_to_green",
               "line_type": "solid",
@@ -212,19 +203,13 @@
         "legend_size": "auto",
         "requests": [
           {
-            "q": "(max:klag.consumer.lag.retention_percent{$cluster_name,$consumer_group,$topic,!partition:*} by {consumer_group,topic}) / 100",
+            "q": "(max:klag.consumer.lag.retention_percent{$cluster_name,$consumer_group,$topic,!partition:*} by {consumer_group,topic}.rollup(max)) / 100",
             "display_type": "line",
             "style": {
               "palette": "orange_to_red",
               "line_type": "solid",
               "line_width": "normal"
-            },
-            "metadata": [
-              {
-                "expression": "klag.consumer.lag.retention_percent / 100",
-                "alias_name": "% retention used"
-              }
-            ]
+            }
           }
         ],
         "yaxis": {
@@ -253,7 +238,7 @@
     {
       "id": 7,
       "definition": {
-        "title": "Under-Replicated Partitions by Topic",
+        "title": "Missing In-Sync Replicas by Topic",
         "type": "timeseries",
         "show_legend": true,
         "legend_size": "auto",
@@ -265,13 +250,7 @@
               "palette": "warm",
               "line_type": "solid",
               "line_width": "normal"
-            },
-            "metadata": [
-              {
-                "expression": "sum:klag.partition.under_replicated by {topic}",
-                "alias_name": "missing ISR"
-              }
-            ]
+            }
           }
         ],
         "yaxis": {
