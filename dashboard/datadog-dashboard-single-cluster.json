@@ -1,0 +1,265 @@
+{
+  "title": "Klag — Kafka Lag Monitoring (single unnamed cluster)",
+  "description": "Datadog dashboard for Klag (https://github.com/themoah/klag). Mirrors the Grafana demo-dashboard.json: lag by consumer group, lag velocity, consumer group state history, commit staleness, hot partitions, retention / DLP percent, and missing in-sync replicas by topic. Requires METRICS_REPORTER=datadog and DD_API_KEY to be set on the Klag instance. Metric names follow Micrometer→Datadog dotted convention (e.g. klag.consumer.lag with tags consumer_group, topic, partition, plus cluster_name when KAFKA_CLUSTER_NAME is set). Single-cluster variant: cluster filtering is omitted for an unnamed Kafka cluster.",
+  "layout_type": "ordered",
+  "is_read_only": false,
+  "notify_list": [],
+  "template_variables": [
+    {
+      "name": "consumer_group",
+      "prefix": "consumer_group",
+      "default": "*"
+    },
+    {
+      "name": "topic",
+      "prefix": "topic",
+      "default": "*"
+    }
+  ],
+  "template_variable_presets": [
+    {
+      "name": "All groups, all topics",
+      "template_variables": [
+        {
+          "name": "consumer_group",
+          "value": "*"
+        },
+        {
+          "name": "topic",
+          "value": "*"
+        }
+      ]
+    }
+  ],
+  "widgets": [
+    {
+      "id": 1,
+      "definition": {
+        "title": "Consumer Lag by Group",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_size": "auto",
+        "requests": [
+          {
+            "q": "sum:klag.consumer.lag.sum{$consumer_group,$topic} by {consumer_group}",
+            "display_type": "line",
+            "style": {
+              "palette": "warm",
+              "line_type": "solid",
+              "line_width": "normal"
+            }
+          }
+        ],
+        "yaxis": {
+          "scale": "linear",
+          "label": "lag (messages)",
+          "include_zero": true
+        },
+        "markers": [],
+        "time": {
+          "live_span": "1h"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "definition": {
+        "title": "Lag Velocity by Group (positive = falling behind)",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_size": "auto",
+        "requests": [
+          {
+            "q": "(sum:klag.consumer.lag.velocity{$consumer_group,$topic} by {consumer_group}) / 100",
+            "display_type": "line",
+            "style": {
+              "palette": "cool",
+              "line_type": "solid",
+              "line_width": "normal"
+            }
+          }
+        ],
+        "yaxis": {
+          "scale": "linear",
+          "label": "messages/sec",
+          "include_zero": true
+        },
+        "markers": [
+          {
+            "label": "growing",
+            "value": "y = 0",
+            "display_type": "error"
+          }
+        ],
+        "time": {
+          "live_span": "1h"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "definition": {
+        "title": "Consumer Group State History (state tag; value = transition count)",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_size": "auto",
+        "requests": [
+          {
+            "q": "max:klag.consumer.group.state{$consumer_group} by {consumer_group,state}",
+            "display_type": "line",
+            "style": {
+              "palette": "classic",
+              "line_type": "solid",
+              "line_width": "normal"
+            }
+          }
+        ],
+        "yaxis": {
+          "scale": "linear",
+          "label": "cumulative state changes",
+          "include_zero": true
+        },
+        "markers": [],
+        "time": {
+          "live_span": "1h"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "definition": {
+        "title": "Commit Staleness by Consumer Group / Topic (seconds since last advance)",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_size": "auto",
+        "requests": [
+          {
+            "q": "avg:klag.consumer.commit.staleness_seconds{$consumer_group,$topic} by {consumer_group,topic}",
+            "display_type": "line",
+            "style": {
+              "palette": "classic",
+              "line_type": "solid",
+              "line_width": "normal"
+            }
+          }
+        ],
+        "yaxis": {
+          "scale": "linear",
+          "label": "seconds",
+          "include_zero": true
+        },
+        "markers": [
+          {
+            "label": "stuck (>300s)",
+            "value": "y = 300",
+            "display_type": "warning"
+          },
+          {
+            "label": "critical (>900s)",
+            "value": "y = 900",
+            "display_type": "error"
+          }
+        ],
+        "time": {
+          "live_span": "1h"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "definition": {
+        "title": "Hot Partitions — Top 20 by Lag",
+        "type": "toplist",
+        "requests": [
+          {
+            "q": "top(max:klag.hot_partition.lag{$consumer_group,$topic} by {consumer_group,topic,partition}, 20, 'last', 'desc')",
+            "style": {
+              "palette": "purple_to_green",
+              "line_type": "solid",
+              "line_width": "normal"
+            }
+          }
+        ],
+        "time": {
+          "live_span": "1h"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "definition": {
+        "title": "Retention / DLP Percent by Consumer Group / Topic",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_size": "auto",
+        "requests": [
+          {
+            "q": "(max:klag.consumer.lag.retention_percent{$consumer_group,$topic,!partition:*} by {consumer_group,topic}.rollup(max)) / 100",
+            "display_type": "line",
+            "style": {
+              "palette": "orange_to_red",
+              "line_type": "solid",
+              "line_width": "normal"
+            }
+          }
+        ],
+        "yaxis": {
+          "scale": "linear",
+          "label": "% retention used",
+          "include_zero": true,
+          "max": "100"
+        },
+        "markers": [
+          {
+            "label": "data loss boundary",
+            "value": "y = 100",
+            "display_type": "error"
+          },
+          {
+            "label": "at risk",
+            "value": "y = 50",
+            "display_type": "warning"
+          }
+        ],
+        "time": {
+          "live_span": "1h"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "definition": {
+        "title": "Missing In-Sync Replicas by Topic",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_size": "auto",
+        "requests": [
+          {
+            "q": "sum:klag.partition.under_replicated{$topic} by {topic}",
+            "display_type": "line",
+            "style": {
+              "palette": "warm",
+              "line_type": "solid",
+              "line_width": "normal"
+            }
+          }
+        ],
+        "yaxis": {
+          "scale": "linear",
+          "label": "missing ISR replicas",
+          "include_zero": true
+        },
+        "markers": [
+          {
+            "label": "any URP",
+            "value": "y = 1",
+            "display_type": "warning"
+          }
+        ],
+        "time": {
+          "live_span": "1h"
+        }
+      }
+    }
+  ]
+}
