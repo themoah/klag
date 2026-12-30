@@ -70,7 +70,7 @@ Admin request volume must stay independent of topic count; reintroducing a per-t
 regresses it to 4 requests × every topic × every cycle.
 `MetricsCollectorBatchingTest` pins this.
 
-**Deleted topics are filtered before describeTopics.** The Vert.x wrapper resolves
+**Deleted topics are filtered before describeTopics.** Klag resolves
 `describeTopics` via `allTopicNames()`, so one unknown topic fails the whole batch — and
 committed offsets outlive a deleted topic until `offsets.retention.minutes` (7d), which would
 keep every cycle partial and stale-gauge cleanup frozen that long. The union is intersected
@@ -78,9 +78,20 @@ with one cached `listTopics()` per cycle; absent topics are treated as deleted (
 in 1–2 cycles). Cost: asymmetric ACLs (offsets readable, topic not) look like deletion.
 A failed `listTopics` must propagate, never fall through unfiltered.
 
+**Topic and cluster describes bypass the Vert.x wrapper.** It dereferences the null node Kafka
+reports for a missing partition leader or controller, inside a `KafkaFuture` callback that
+swallows the NPE. Its future then never completes, the in-flight guard stays set, and collection
+(or `/readyz`) is stuck until restart. `KafkaClientServiceImpl` calls the raw `AdminClient`
+instead and converts in `Future.map`, where a throw fails the future; keep the
+`vertx.getOrCreateContext()` hand-off so results return on the caller's context.
+`KafkaClientServiceImplBrokerStateTest` pins this with a real client against `FakeBroker`.
+
 **One bad partition or group must not fail the batch.** The Vert.x wrapper resolves
-`listOffsets` and `describeConsumerGroups` via `.all()`. So leaderless partitions are
-dropped before `listOffsets` (series retire, WARN logged). Leader loss must not look like
+`listOffsets` and `describeConsumerGroups` via `.all()`. So leaderless partitions are left out
+of `listOffsets` (lag series retire, WARN logged) and returned as `PartitionOffsets.offline`,
+whose offsets are -1: check `isOffline()` before using them. They stay in
+`ConsumerGroupLag.offlinePartitions`, so `klag.topic.partitions` and ISR still count them and
+`diagnose` reports them as CRITICAL instead of "Healthy". Leader loss must not look like
 progress: commit freshness sums *all* committed offsets, including offline partitions', and lag
 velocity restarts its history when a topic's reported partitions change
 (`MetricsCollectorOfflinePartitionTest`). A failed batched describe is

@@ -54,6 +54,20 @@ class AssignedTopicsFilterTest {
   }
 
   @Test
+  void stable_keepsOfflinePartitionsOfAssignedTopicsOnly() {
+    TopicPartitionKey assigned = new TopicPartitionKey("active", 0);
+    ConsumerGroupLag lag = ConsumerGroupLag.fromPartitions("g1", List.of(),
+      List.of(assigned, new TopicPartitionKey("abandoned", 0)));
+    Map<String, ConsumerGroupState> states = Map.of("g1",
+      state("g1", State.STABLE, Map.of(assigned, OWNER)));
+
+    List<ConsumerGroupLag> result = AssignedTopicsFilter.filter(List.of(lag), states, true);
+
+    assertEquals(1, result.size(), "a group whose topics are all offline must stay visible");
+    assertEquals(List.of(assigned), result.get(0).offlinePartitions());
+  }
+
+  @Test
   void stable_dropsTopicsWithNoAssignedPartition() {
     ConsumerGroupLag lag = group("g1",
       lag("active", 0, 10, 20),

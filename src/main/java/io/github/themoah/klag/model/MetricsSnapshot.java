@@ -1,6 +1,7 @@
 package io.github.themoah.klag.model;
 
 import io.github.themoah.klag.model.ConsumerGroupLag.PartitionLag;
+import io.github.themoah.klag.model.ConsumerGroupOffsets.TopicPartitionKey;
 import io.github.themoah.klag.model.ConsumerGroupState.State;
 import io.github.themoah.klag.model.LagTrend.Direction;
 import java.util.List;
@@ -45,6 +46,8 @@ public record MetricsSnapshot(
    *        identical across groups sharing the topic)
    * @param sizeSkews retained-size skew scores for topics this group consumes (topic-level;
    *        empty when {@code DATA_SKEW_ENABLED} is off)
+   * @param offlinePartitions partitions this group has committed offsets for that have no leader;
+   *        their lag is unknown and not part of the lag fields
    */
   public record GroupSnapshot(
     String consumerGroup,
@@ -63,7 +66,8 @@ public record MetricsSnapshot(
     Direction overallTrend,
     long maxCommitStalenessSeconds,
     List<UnderReplicatedPartition> underReplicatedPartitions,
-    List<TopicSizeSkew> sizeSkews
+    List<TopicSizeSkew> sizeSkews,
+    List<TopicPartitionKey> offlinePartitions
   ) {
 
     /**
@@ -138,8 +142,8 @@ public record MetricsSnapshot(
     }
 
     /**
-     * Backward-compatible constructor defaulting size-skew scores to empty.
-     * Used by tests and callers that do not supply data-skew data.
+     * Backward-compatible constructor defaulting size-skew scores and offline partitions to empty.
+     * Used by tests and callers that do not supply either.
      */
     public GroupSnapshot(
       String consumerGroup,
@@ -161,7 +165,7 @@ public record MetricsSnapshot(
     ) {
       this(consumerGroup, state, totalLag, maxLag, minLag, partitions, velocities, lagMs,
         timeToClose, retentionRisks, hotPartitionsByLag, recentTransitions, trends, overallTrend,
-        maxCommitStalenessSeconds, underReplicatedPartitions, List.of());
+        maxCommitStalenessSeconds, underReplicatedPartitions, List.of(), List.of());
     }
   }
 

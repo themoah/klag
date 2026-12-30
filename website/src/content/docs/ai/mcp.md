@@ -105,7 +105,8 @@ When no check produces a finding, it returns one `OK` finding.
 | Group state | `DEAD` is `CRITICAL`; `EMPTY` is `WARNING`; rebalancing and `UNKNOWN` are `INFO`; `STABLE` adds no finding. |
 | State churn | Three retained transitions is `WARNING`. The retained history is not time-windowed, so inspect `recentTransitions` before concluding that changes are frequent or constitute a rebalance storm. |
 | Retention risk | At least 100% is `CRITICAL`; 80% to below 100% is `WARNING`. |
-| ISR | Each under-replicated partition consumed by the group is `WARNING`; zero in-sync replicas is `CRITICAL`. |
+| Offline partitions | Each topic with a partition the group has committed offsets for but that has no leader is `CRITICAL`. Lag totals exclude those partitions. |
+| ISR | Each under-replicated partition with a leader consumed by the group is `WARNING`; zero in-sync replicas is `CRITICAL`. |
 | Growing lag | Positive topic velocity while total group lag is above zero is `WARNING`. |
 | Catching up | Negative velocity while total group lag is above 100 messages is `INFO`; the detail includes time-to-close when available. |
 | Hot partition | Each lag outlier in `hotPartitionsByLag` is `WARNING`. |
@@ -115,7 +116,8 @@ When no check produces a finding, it returns one `OK` finding.
 The stuck-consumer threshold is fixed at five minutes for `diagnose`. Alert on
 `klag.consumer.commit.staleness_seconds` if you need another threshold. ISR remains a
 partition-level signal; `diagnose` only includes under-replicated partitions present in
-the selected group's consumed partition set.
+the selected group's consumed partition set, and reports a partition without a leader as
+offline instead.
 
 ## Raw JSON-RPC example
 

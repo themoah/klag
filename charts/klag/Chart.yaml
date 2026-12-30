@@ -34,6 +34,22 @@ annotations:
     - name: themoah
       email: aviv@dozorets.com
   artifacthub.io/changes: |
+    - kind: fixed
+      description: A partition without a leader no longer hangs lag collection for the whole cluster until Klag restarts. That partition is skipped and logged, and its series return once a leader is elected
+    - kind: fixed
+      description: MCP diagnose reports partitions without a leader as CRITICAL instead of calling the group healthy, and klag.topic.partitions and klag.partition.under_replicated keep covering them
+    - kind: fixed
+      description: The Kafka health check no longer hangs, freezing /readyz at its last result, when the cluster reports no controller
+    - kind: fixed
+      description: Losing a partition leader no longer looks like a commit in commit staleness or like catching up in lag velocity
+    - kind: fixed
+      description: One consumer group that cannot be described no longer fails the describe call for every other group
+    - kind: fixed
+      description: MCP diagnose reports the ASSIGNING and RECONCILING group states as rebalancing
+    - kind: security
+      description: Group and client IDs can no longer inject StatsD tags or metric lines. Percent signs, pipes, commas, hash signs, CR and LF in StatsD tag values are percent-encoded
+    - kind: security
+      description: Group filter globs are matched without regular expressions, so a crafted group ID cannot cause heavy backtracking
     - kind: added
       description: Amazon MSK IAM authentication in the JVM image and release JAR.
     - kind: security

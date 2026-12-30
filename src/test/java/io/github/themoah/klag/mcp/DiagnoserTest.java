@@ -260,7 +260,7 @@ class DiagnoserTest {
     return new GroupSnapshot("payments", State.STABLE, 0, 0, 0,
       List.of(p), List.of(), List.of(), List.of(), List.of(), List.of(),
       List.of(), List.of(), Direction.STABLE, -1, List.of(),
-      List.of(new TopicSizeSkew("orders", ratio)));
+      List.of(new TopicSizeSkew("orders", ratio)), List.of());
   }
 
   @Test

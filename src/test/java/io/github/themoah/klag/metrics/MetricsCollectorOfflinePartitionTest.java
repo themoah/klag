@@ -6,7 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.themoah.klag.kafka.ChunkConfig;
 import io.github.themoah.klag.kafka.KafkaClientService;
+import io.github.themoah.klag.mcp.Diagnoser;
+import io.github.themoah.klag.mcp.Diagnoser.Diagnosis;
+import io.github.themoah.klag.mcp.Diagnoser.Severity;
 import io.github.themoah.klag.metrics.hotpartition.HotPartitionConfig;
+import io.github.themoah.klag.metrics.snapshot.SnapshotStore;
 import io.github.themoah.klag.metrics.timelag.TimeLagConfig;
 import io.github.themoah.klag.metrics.velocity.LagVelocityTracker;
 import io.github.themoah.klag.model.ConsumerGroupOffsets;
@@ -31,7 +35,7 @@ import org.junit.jupiter.api.Test;
  * A partition losing or regaining its leader is not consumer progress: it must not restart the
  * commit-staleness clock or show up as lag velocity.
  *
- * <p>The fake omits offline partitions from the log offsets, as the real client does, while the
+ * <p>The fake returns offline partitions without offsets, as the real client does, while the
  * group coordinator keeps serving their committed offsets. Its futures are already completed, so
  * every cycle finishes synchronously.
  */
@@ -135,6 +139,83 @@ class MetricsCollectorOfflinePartitionTest {
     assertEquals(1, velocity.calculateVelocities().size(), "velocity resumes after recovery");
   }
 
+  @Test
+  void partitionCountIncludesOfflinePartitions() {
+    kafka.committed = Map.of(0, 100L, 1, 100L);
+    cycle();
+    assertEquals(2, partitionCount());
+
+    kafka.offline = Set.of(1);
+    cycle();
+    assertEquals(2, partitionCount(), "the highest partition is offline, not gone");
+
+    kafka.offline = Set.of(0, 1);
+    for (int i = 0; i < 3; i++) {
+      cycle();
+    }
+    assertEquals(2, partitionCount(), "the topic outlives stale-gauge cleanup while offline");
+  }
+
+  @Test
+  void failedGroupHoldsThePartitionCountOfItsOfflineTopic() {
+    kafka.committed = Map.of(0, 100L, 1, 100L);
+    kafka.offline = Set.of(0, 1);
+    cycle();
+
+    kafka.failOffsets = true;
+    for (int i = 0; i < 3; i++) {
+      cycle();
+    }
+    assertEquals(2, partitionCount());
+  }
+
+  @Test
+  void offlinePartitionsStillReportMissingReplicas() {
+    kafka.committed = Map.of(0, 100L, 1, 100L);
+    kafka.offline = Set.of(0, 1);
+    cycle();
+
+    assertEquals(2, registry.find("klag.partition.under_replicated").gauges().size());
+  }
+
+  @Test
+  void diagnoseReportsOfflinePartitionsUntilTheyRecover() {
+    kafka.committed = Map.of(0, LOG_END, 1, LOG_END);
+    kafka.offline = Set.of(0, 1);
+    Diagnosis offline = diagnoseAfterCycle();
+    assertEquals(Severity.CRITICAL, offline.overall());
+    assertEquals(1, offline.findings().size(), "one finding per topic, not per partition");
+    assertTrue(offline.findings().get(0).title().contains("Offline"), offline::toString);
+
+    kafka.offline = Set.of(1);
+    assertEquals(Severity.CRITICAL, diagnoseAfterCycle().overall());
+
+    kafka.offline = Set.of();
+    assertEquals(Severity.OK, diagnoseAfterCycle().overall());
+  }
+
+  @Test
+  void committedOffsetOfAPartitionThatNoLongerExistsIsNotOffline() {
+    kafka.committed = Map.of(0, LOG_END, 7, LOG_END);
+    kafka.missing = Set.of(7);
+
+    assertEquals(Severity.OK, diagnoseAfterCycle().overall());
+    assertEquals(1, partitionCount());
+  }
+
+  private Diagnosis diagnoseAfterCycle() {
+    SnapshotStore store = new SnapshotStore();
+    collector.setSnapshotStore(store);
+    cycle();
+    return Diagnoser.diagnose(store.latest().orElseThrow().group("g").orElseThrow());
+  }
+
+  private double partitionCount() {
+    Gauge gauge = registry.find("klag.topic.partitions").gauge();
+    assertNotNull(gauge, "partition count must be reported");
+    return gauge.value();
+  }
+
   private void assertVelocityIsZeroOrUnknown() {
     velocity.calculateVelocities().forEach(v ->
       assertEquals(0.0, v.velocity(), 1e-6, "nothing was produced or consumed"));
@@ -154,25 +235,32 @@ class MetricsCollectorOfflinePartitionTest {
   private static class FakeKafka implements KafkaClientService {
     Map<Integer, Long> committed = Map.of();
     Set<Integer> offline = Set.of();
+    Set<Integer> missing = Set.of();
+    boolean failOffsets;
 
     @Override public Future<Set<String>> listConsumerGroups() {
       return Future.succeededFuture(Set.of("g"));
     }
 
     @Override public Future<ConsumerGroupOffsets> getConsumerGroupOffsets(String groupId) {
+      if (failOffsets) {
+        return Future.failedFuture("coordinator down");
+      }
       Map<TopicPartitionKey, Long> offsets = new HashMap<>();
       committed.forEach((p, offset) -> offsets.put(new TopicPartitionKey("t", p), offset));
       return Future.succeededFuture(new ConsumerGroupOffsets(groupId, offsets));
     }
 
     @Override public Future<List<PartitionOffsets>> getLogEndOffsets(String topic) {
-      List<PartitionOffsets> online = new ArrayList<>();
+      List<PartitionOffsets> partitions = new ArrayList<>();
       for (int p : committed.keySet()) {
-        if (!offline.contains(p)) {
-          online.add(new PartitionOffsets(topic, p, LOG_END, 0, 0, LOG_END, 0, 3, 3));
+        if (!missing.contains(p)) {
+          partitions.add(offline.contains(p)
+            ? PartitionOffsets.offline(topic, p, 3, 1)
+            : new PartitionOffsets(topic, p, LOG_END, 0, 0, LOG_END, 0, 3, 3));
         }
       }
-      return Future.succeededFuture(online);
+      return Future.succeededFuture(partitions);
     }
 
     @Override public Future<Map<String, ConsumerGroupState>> describeConsumerGroups(Set<String> ids) {

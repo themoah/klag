@@ -83,8 +83,12 @@ down. Lag velocity for the topic restarts and is reported again after three cycl
 staleness is reported only while a partition of the topic with a leader has lag. If every
 partition of the topic is offline, no staleness value is reported until a leader returns.
 
+`klag.topic.partitions` still counts the offline partition,
+`klag.partition.under_replicated` is still reported for it if replicas are missing from its
+in-sync set, and the MCP `diagnose` tool reports it as `CRITICAL`.
+
 **Fix:** Restore the partition's leader by bringing its replicas' brokers back. Alert on
-the broker's `OfflinePartitionsCount`; klag has no series for an offline partition.
+the broker's `OfflinePartitionsCount`; klag has no metric for offline partitions.
 
 ## Old series never disappear from `/metrics`
 

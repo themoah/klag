@@ -57,13 +57,17 @@ public final class AssignedTopicsFilter {
         .filter(p -> assignedTopics.contains(p.topic()))
         .collect(Collectors.toList());
 
+      List<TopicPartitionKey> keptOffline = group.offlinePartitions().stream()
+        .filter(tp -> assignedTopics.contains(tp.topic()))
+        .collect(Collectors.toList());
+
       if (kept.size() < group.partitions().size()) {
         log.debug("Group {}: dropped {} unassigned topic partition(s) (kept {})",
           group.consumerGroup(), group.partitions().size() - kept.size(), kept.size());
       }
 
-      if (!kept.isEmpty()) {
-        filtered.add(ConsumerGroupLag.fromPartitions(group.consumerGroup(), kept));
+      if (!kept.isEmpty() || !keptOffline.isEmpty()) {
+        filtered.add(ConsumerGroupLag.fromPartitions(group.consumerGroup(), kept, keptOffline));
       }
     }
     return filtered;

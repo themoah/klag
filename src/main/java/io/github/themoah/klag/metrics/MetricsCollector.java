@@ -454,6 +454,7 @@ public class MetricsCollector {
     Set<String> collectedTopics = new HashSet<>();
     for (ConsumerGroupLag lag : cycle.lagByGroup.values()) {
       lag.partitions().forEach(p -> collectedTopics.add(p.topic()));
+      lag.offlinePartitions().forEach(tp -> collectedTopics.add(tp.topic()));
     }
 
     Set<String> heldTopics = new HashSet<>();
@@ -471,6 +472,12 @@ public class MetricsCollector {
         cycle.timeLagKeys.add(p.topic() + ":" + p.partition());
         if (!collectedTopics.contains(p.topic())) {
           heldTopics.add(p.topic());
+        }
+      }
+      for (TopicPartitionKey tp : previous.offlinePartitions()) {
+        cycle.commitStalenessKeys.add(LagVelocityTracker.makeKey(group, tp.topic()));
+        if (!collectedTopics.contains(tp.topic())) {
+          heldTopics.add(tp.topic());
         }
       }
     }
@@ -525,7 +532,8 @@ public class MetricsCollector {
     offsets.offsets().forEach((tp, committed) -> {
       String groupTopic = LagVelocityTracker.makeKey(group, tp.topic());
       cycle.committedSums.merge(groupTopic, committed, Long::sum);
-      if (!topicOffsets.containsKey(tp) && cycleTopicOffsets.containsKey(tp.topic())) {
+      PartitionOffsets po = topicOffsets.get(tp);
+      if ((po == null || po.isOffline()) && cycleTopicOffsets.containsKey(tp.topic())) {
         cycle.commitStalenessKeys.add(groupTopic);
       }
     });
@@ -578,6 +586,9 @@ public class MetricsCollector {
       cycle.lagByGroup.put(group.consumerGroup(), group);
       for (PartitionLag p : group.partitions()) {
         topicPartitions.merge(p.topic(), p.partition() + 1, Integer::max);
+      }
+      for (TopicPartitionKey tp : group.offlinePartitions()) {
+        topicPartitions.merge(tp.topic(), tp.partition() + 1, Integer::max);
       }
     }
 
@@ -899,13 +910,16 @@ public class MetricsCollector {
     Map<TopicPartitionKey, PartitionOffsets> topicOffsets
   ) {
     List<PartitionLag> partitionLags = new ArrayList<>();
+    List<TopicPartitionKey> offline = new ArrayList<>();
 
     for (Map.Entry<TopicPartitionKey, Long> entry : offsets.offsets().entrySet()) {
       TopicPartitionKey key = entry.getKey();
       long committedOffset = entry.getValue();
 
       PartitionOffsets po = topicOffsets.get(key);
-      if (po != null) {
+      if (po != null && po.isOffline()) {
+        offline.add(key);
+      } else if (po != null) {
         PartitionLag lag = PartitionLag.of(
           key.topic(),
           key.partition(),
@@ -920,7 +934,7 @@ public class MetricsCollector {
       }
     }
 
-    return ConsumerGroupLag.fromPartitions(groupId, partitionLags);
+    return ConsumerGroupLag.fromPartitions(groupId, partitionLags, offline);
   }
 
   private boolean matchesFilter(String groupId) {
@@ -1063,7 +1077,7 @@ public class MetricsCollector {
         log.debug("Skipping size-skew check for topic {}: offset metadata unavailable this cycle", topic);
         continue;
       }
-      offsets.addAll(future.result());
+      future.result().stream().filter(po -> !po.isOffline()).forEach(offsets::add);
     }
     List<TopicSizeSkew> result = DataSkewDetector.detect(offsets, dataSkewConfig.minPartitions());
     if (!result.isEmpty()) {

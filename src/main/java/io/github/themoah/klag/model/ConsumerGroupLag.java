@@ -1,16 +1,21 @@
 package io.github.themoah.klag.model;
 
+import io.github.themoah.klag.model.ConsumerGroupOffsets.TopicPartitionKey;
 import java.util.List;
 
 /**
  * Aggregated lag metrics for a consumer group.
+ *
+ * <p>{@code offlinePartitions} are the group's committed partitions that have no leader. Their
+ * lag is unknown, so they are in neither {@code partitions} nor the lag totals.
  */
 public record ConsumerGroupLag(
   String consumerGroup,
   long totalLag,
   long maxLag,
   long minLag,
-  List<PartitionLag> partitions
+  List<PartitionLag> partitions,
+  List<TopicPartitionKey> offlinePartitions
 ) {
 
   /**
@@ -65,17 +70,26 @@ public record ConsumerGroupLag(
   }
 
   /**
-   * Creates ConsumerGroupLag from a list of partition lags.
+   * Creates ConsumerGroupLag from a list of partition lags, with no offline partitions.
    */
   public static ConsumerGroupLag fromPartitions(String consumerGroup, List<PartitionLag> partitions) {
+    return fromPartitions(consumerGroup, partitions, List.of());
+  }
+
+  /**
+   * Creates ConsumerGroupLag from a list of partition lags and the group's offline partitions.
+   */
+  public static ConsumerGroupLag fromPartitions(String consumerGroup,
+      List<PartitionLag> partitions, List<TopicPartitionKey> offlinePartitions) {
     if (partitions.isEmpty()) {
-      return new ConsumerGroupLag(consumerGroup, 0, 0, 0, partitions);
+      return new ConsumerGroupLag(consumerGroup, 0, 0, 0, partitions, offlinePartitions);
     }
 
     long totalLag = partitions.stream().mapToLong(PartitionLag::lag).sum();
     long maxLag = partitions.stream().mapToLong(PartitionLag::lag).max().orElse(0);
     long minLag = partitions.stream().mapToLong(PartitionLag::lag).min().orElse(0);
 
-    return new ConsumerGroupLag(consumerGroup, totalLag, maxLag, minLag, partitions);
+    return new ConsumerGroupLag(consumerGroup, totalLag, maxLag, minLag, partitions,
+      offlinePartitions);
   }
 }
