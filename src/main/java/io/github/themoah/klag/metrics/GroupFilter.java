@@ -2,7 +2,6 @@ package io.github.themoah.klag.metrics;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * Decides whether a consumer group should be monitored based on
@@ -15,34 +14,34 @@ import java.util.regex.Pattern;
  *   <li>Group is accepted iff <em>(includes empty OR any include matches)</em>
  *       AND <em>no exclude matches</em>.</li>
  *   <li>Glob syntax: {@code *} = any chars, {@code ?} = single char. Every other
- *       regex metachar is escaped literally — including {@code |}, for back-compat.</li>
+ *       character is literal — including regex metachars such as {@code |} and {@code .}.</li>
  * </ul>
  */
 final class GroupFilter {
 
-  private final List<Pattern> includes;
-  private final List<Pattern> excludes;
+  private final List<String> includes;
+  private final List<String> excludes;
   private final String includeRaw;
   private final String excludeRaw;
 
   GroupFilter(String includeCsv, String excludeCsv) {
     this.includeRaw = includeCsv;
     this.excludeRaw = excludeCsv;
-    this.includes = compileList(includeCsv, true);
-    this.excludes = compileList(excludeCsv, false);
+    this.includes = parseList(includeCsv, true);
+    this.excludes = parseList(excludeCsv, false);
   }
 
   boolean matches(String groupId) {
-    for (Pattern p : excludes) {
-      if (p.matcher(groupId).matches()) {
+    for (String glob : excludes) {
+      if (globMatches(glob, groupId)) {
         return false;
       }
     }
     if (includes.isEmpty()) {
       return true;
     }
-    for (Pattern p : includes) {
-      if (p.matcher(groupId).matches()) {
+    for (String glob : includes) {
+      if (globMatches(glob, groupId)) {
         return true;
       }
     }
@@ -58,15 +57,15 @@ final class GroupFilter {
   }
 
   /**
-   * Splits {@code csv} on commas and compiles each non-blank segment.
+   * Splits {@code csv} on commas and keeps each non-blank, trimmed segment.
    * For the include list, presence of a bare {@code *} collapses to match-all (empty list).
    * The exclude list never collapses on {@code *} — a literal {@code *} there means "exclude everything".
    */
-  private static List<Pattern> compileList(String csv, boolean collapseOnStar) {
+  private static List<String> parseList(String csv, boolean collapseOnStar) {
     if (csv == null || csv.isBlank()) {
       return List.of();
     }
-    List<Pattern> patterns = new ArrayList<>();
+    List<String> patterns = new ArrayList<>();
     for (String raw : csv.split(",")) {
       String segment = raw.trim();
       if (segment.isEmpty()) {
@@ -75,29 +74,42 @@ final class GroupFilter {
       if (collapseOnStar && segment.equals("*")) {
         return List.of();
       }
-      patterns.add(compileGlob(segment));
+      patterns.add(segment);
     }
     return patterns;
   }
 
   /**
-   * Converts a glob pattern to a regex {@link Pattern}.
-   * Supports {@code *} (any chars) and {@code ?} (single char).
-   * All other regex metachars are escaped — including {@code |}.
+   * Whole-string glob match: {@code *} matches any run of characters, {@code ?} exactly one.
+   *
+   * <p>Not a regex on purpose: translating {@code *} to {@code .*} backtracks polynomially, so a
+   * multi-wildcard filter such as {@code *-*-*-prod} stalled the collector for seconds on one
+   * long, attacker-chosen group ID. This greedy matcher backtracks only to the last {@code *},
+   * so it is O(glob x id) in the worst case and linear in practice.
    */
-  static Pattern compileGlob(String glob) {
-    StringBuilder regex = new StringBuilder("^");
-    for (char c : glob.toCharArray()) {
-      switch (c) {
-        case '*' -> regex.append(".*");
-        case '?' -> regex.append(".");
-        case '.' -> regex.append("\\.");
-        case '\\' -> regex.append("\\\\");
-        case '[', ']', '(', ')', '{', '}', '^', '$', '|', '+' -> regex.append("\\").append(c);
-        default -> regex.append(c);
+  static boolean globMatches(String glob, String id) {
+    int g = 0;
+    int i = 0;
+    int star = -1;
+    int resume = 0;
+    while (i < id.length()) {
+      // '*' first: a literal '*' in the group ID must not consume the glob's wildcard.
+      if (g < glob.length() && glob.charAt(g) == '*') {
+        star = g++;
+        resume = i;
+      } else if (g < glob.length() && (glob.charAt(g) == '?' || glob.charAt(g) == id.charAt(i))) {
+        g++;
+        i++;
+      } else if (star >= 0) {
+        g = star + 1;
+        i = ++resume;
+      } else {
+        return false;
       }
     }
-    regex.append("$");
-    return Pattern.compile(regex.toString());
+    while (g < glob.length() && glob.charAt(g) == '*') {
+      g++;
+    }
+    return g == glob.length();
   }
 }

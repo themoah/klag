@@ -3,7 +3,8 @@ name: E2E Strimzi (Helm + k3d)
 # Strimzi compatibility end-to-end test: provisions Kafka via the Strimzi
 # operator (KRaft) in a k3d cluster, installs the Klag Helm chart pointed at the
 # Strimzi bootstrap service, generates lag, and asserts Klag scrapes it.
-# Matrixed across the Kafka versions Strimzi supports.
+# Matrixed across Kafka versions the pinned Strimzi release supports (the
+# operator version is pinned in the script; bump both together).
 #
 # Triggers only on changes that can affect this test: app code, the chart, the
 # Strimzi e2e script, or this workflow. PR-only by design: the merge to main
@@ -32,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kafka: ['4.2.0']
+        kafka: ['4.4.0']
     steps:
       - name: Checkout
         uses: actions/checkout@v4

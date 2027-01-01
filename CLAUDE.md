@@ -70,13 +70,33 @@ Admin request volume must stay independent of topic count; reintroducing a per-t
 regresses it to 4 requests × every topic × every cycle.
 `MetricsCollectorBatchingTest` pins this.
 
-**Deleted topics are filtered before describeTopics.** The Vert.x wrapper resolves
+**Deleted topics are filtered before describeTopics.** Klag resolves
 `describeTopics` via `allTopicNames()`, so one unknown topic fails the whole batch — and
 committed offsets outlive a deleted topic until `offsets.retention.minutes` (7d), which would
 keep every cycle partial and stale-gauge cleanup frozen that long. The union is intersected
 with one cached `listTopics()` per cycle; absent topics are treated as deleted (series retired
 in 1–2 cycles). Cost: asymmetric ACLs (offsets readable, topic not) look like deletion.
 A failed `listTopics` must propagate, never fall through unfiltered.
+
+**Topic and cluster describes bypass the Vert.x wrapper.** It dereferences the null node Kafka
+reports for a missing partition leader or controller, inside a `KafkaFuture` callback that
+swallows the NPE. Its future then never completes, the in-flight guard stays set, and collection
+(or `/readyz`) is stuck until restart. `KafkaClientServiceImpl` calls the raw `AdminClient`
+instead and converts in `Future.map`, where a throw fails the future; keep the
+`vertx.getOrCreateContext()` hand-off so results return on the caller's context.
+`KafkaClientServiceImplBrokerStateTest` pins this with a real client against `FakeBroker`.
+
+**One bad partition or group must not fail the batch.** The Vert.x wrapper resolves
+`listOffsets` and `describeConsumerGroups` via `.all()`. So leaderless partitions are left out
+of `listOffsets` (lag series retire, WARN logged) and returned as `PartitionOffsets.offline`,
+whose offsets are -1: check `isOffline()` before using them. They stay in
+`ConsumerGroupLag.offlinePartitions`, so `klag.topic.partitions` and ISR still count them and
+`diagnose` reports them as CRITICAL instead of "Healthy". Leader loss must not look like
+progress: commit freshness sums *all* committed offsets, including offline partitions', and lag
+velocity restarts its history when a topic's reported partitions change
+(`MetricsCollectorOfflinePartitionTest`). A failed batched describe is
+retried per group (in `KAFKA_MAX_CONCURRENT_GROUPS` waves, `MetricsCollector#describeGroups`);
+groups still undescribed are treated as failed groups (held).
 
 **Partial cycles skip cleanup but still publish the MCP snapshot.** A permanently failing
 group (ACL gap, wedged coordinator) freezes stale-gauge cleanup indefinitely — deliberate
@@ -243,7 +263,7 @@ OTEL_RESOURCE_ATTRIBUTES=environment=development,cluster=local
 - `STATSD_PORT` (8125) - StatsD agent UDP port; must be 1-65535
 - `STATSD_FLAVOR` (datadog) - Line protocol: `datadog` (DogStatsD), `telegraf`, `sysdig`, or `etsy`. `etsy` has no tags, so tags are folded into metric names (warning logged).
 
-All three are `Env`-backed (`-DSTATSD_HOST` / `-Dstatsd.host` work). Invalid port or flavor logs a warning and falls back to the default. Transport is UDP (fire-and-forget: a missing agent never blocks or fails Klag). Gauges are sent every 10s (Micrometer's polling frequency) though values change once per `METRICS_INTERVAL_MS`. Tag volume matters for Datadog custom-metric billing; `CONSUMER_MEMBER_LABELS_ENABLED=false` cuts it.
+All three are `Env`-backed (`-DSTATSD_HOST` / `-Dstatsd.host` work). A `MeterFilter` on the StatsD registry percent-encodes `%`, `|`, `,`, `#`, CR, LF in tag values (`,` → `%2C`; Micrometer 1.16.6 escapes none of them, so a crafted group ID could inject tags or lines). The encoding is reversible so distinct groups never share a meter, and `holdGauges` matches the tags as reported, not the encoded meter tags. Invalid port or flavor logs a warning and falls back to the default. Transport is UDP (fire-and-forget: a missing agent never blocks or fails Klag). Gauges are sent every 10s (Micrometer's polling frequency) though values change once per `METRICS_INTERVAL_MS`. Tag volume matters for Datadog custom-metric billing; `CONSUMER_MEMBER_LABELS_ENABLED=false` cuts it.
 
 ## Metrics Exposed
 

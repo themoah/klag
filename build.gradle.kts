@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "io.github.themoah"
-version = "0.2.22"
+version = "0.2.23"
 
 repositories {
   mavenCentral()

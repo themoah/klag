@@ -33,7 +33,8 @@ public interface KafkaClientService {
   Future<List<PartitionInfo>> listPartitions(String topic);
 
   /**
-   * Gets the log end offsets (latest offsets) for all partitions of a topic.
+   * Gets the log end offsets (latest offsets) for all partitions of a topic. A partition without
+   * a leader is included as {@link PartitionOffsets#isOffline() offline}.
    *
    * @param topic the topic name
    * @return Future containing list of partition offsets
@@ -41,7 +42,7 @@ public interface KafkaClientService {
   Future<List<PartitionOffsets>> getLogEndOffsets(String topic);
 
   /**
-   * Gets the log end offsets for all partitions of every given topic.
+   * Gets the log end offsets for all partitions of every given topic, offline ones included.
    *
    * <p>The real client overrides this with a single batched round-trip (one describeTopics
    * plus three listOffsets for the whole set), which is what keeps admin request volume

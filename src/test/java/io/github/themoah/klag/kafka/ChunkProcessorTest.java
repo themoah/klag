@@ -207,4 +207,25 @@ public class ChunkProcessorTest {
 
     assertTrue(ctx.awaitCompletion(5, TimeUnit.SECONDS));
   }
+
+  @Test
+  void processSequentially_synchronousThrowAfterDelay_failsInsteadOfHanging(
+      Vertx vertx, VertxTestContext ctx) throws Exception {
+    List<List<String>> chunks = List.of(List.of("ok"), List.of("boom"));
+
+    Future<List<String>> result = ChunkProcessor.processSequentially(
+        vertx, chunks, 10, chunk -> {
+          if (chunk.get(0).equals("boom")) {
+            throw new IllegalStateException("sync throw");
+          }
+          return Future.succeededFuture(chunk.get(0));
+        });
+
+    result.onComplete(ctx.failing(err -> ctx.verify(() -> {
+      assertEquals("sync throw", err.getMessage());
+      ctx.completeNow();
+    })));
+
+    assertTrue(ctx.awaitCompletion(5, TimeUnit.SECONDS));
+  }
 }

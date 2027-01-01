@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,7 @@ class GroupFilterTest {
     @ParameterizedTest
     @CsvSource({
       "'prod-*',   'prod-foo',  true",
+      "'a*b',      'a*xb',      true",
       "'prod-*',   'prod-',     true",
       "'prod-*',   'dev-foo',   false",
       "'*-prod',   'foo-prod',  true",
@@ -291,5 +293,16 @@ class GroupFilterTest {
       assertEquals("ingest*,categorize*", f.includeDescription());
       assertEquals("debug-*", f.excludeDescription());
     }
+  }
+
+  @Test
+  void multiWildcardGlobOnLongNonMatchingId_isFast() {
+    // Regression: the old regex translation (* -> .*) took ~5s at 1,600 chars and ~22s at 3,200.
+    GroupFilter f = new GroupFilter("*-*-*-prod", "*-*-*-*-skip");
+    String hostile = "-".repeat(50_000) + "x";
+    assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> {
+      assertFalse(f.matches(hostile));
+      assertTrue(f.matches("a-b-c-prod"));
+    });
   }
 }

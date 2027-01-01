@@ -1,18 +1,16 @@
 package io.github.themoah.klag.kafka;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.themoah.klag.model.PartitionInfo;
 import io.github.themoah.klag.model.PartitionOffsets;
 import io.vertx.kafka.admin.ListOffsetsResultInfo;
-import io.vertx.kafka.client.common.Node;
 import io.vertx.kafka.client.common.TopicPartition;
-import io.vertx.kafka.client.common.TopicPartitionInfo;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.kafka.common.Node;
+import org.apache.kafka.common.TopicPartitionInfo;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +33,7 @@ class KafkaClientServiceImplBatchOffsetsTest {
   }
 
   private static Node node(int id) {
-    return new Node(false, "broker-" + id, id, String.valueOf(id), false, 9092, null);
+    return new Node(id, "broker-" + id, 9092);
   }
 
   @Test
@@ -129,26 +127,24 @@ class KafkaClientServiceImplBatchOffsetsTest {
   }
 
   @Test
-  @DisplayName("leaderless partition degrades instead of failing the whole batch")
-  void toPartitionInfo_nullLeaderAndReplicas() {
-    // Kafka reports a null leader for offline partitions; unguarded this threw inside the
-    // describeTopics mapper and would now fail every topic in the batch, not just this one.
-    TopicPartitionInfo offline = new TopicPartitionInfo(null, null, 3, null);
+  @DisplayName("leaderless partition maps to leader -1 and keeps its replicas")
+  void toPartitionInfo_nullLeader() {
+    TopicPartitionInfo offline =
+      new TopicPartitionInfo(3, null, List.of(node(1), node(2)), List.of(node(1)));
 
-    PartitionInfo info = assertDoesNotThrow(
-      () -> KafkaClientServiceImpl.toPartitionInfo("orders", offline));
+    PartitionInfo info = KafkaClientServiceImpl.toPartitionInfo("orders", offline);
 
     assertEquals(3, info.partition());
     assertEquals(-1, info.leader());
-    assertTrue(info.replicas().isEmpty());
-    assertTrue(info.inSyncReplicas().isEmpty());
+    assertEquals(List.of(1, 2), info.replicas());
+    assertEquals(List.of(1), info.inSyncReplicas());
   }
 
   @Test
   @DisplayName("healthy partition keeps its leader and replica ids")
   void toPartitionInfo_healthy() {
     TopicPartitionInfo tpi =
-      new TopicPartitionInfo(List.of(node(1), node(2)), node(1), 0, List.of(node(1), node(2), node(3)));
+      new TopicPartitionInfo(0, node(1), List.of(node(1), node(2), node(3)), List.of(node(1), node(2)));
 
     PartitionInfo info = KafkaClientServiceImpl.toPartitionInfo("orders", tpi);
 

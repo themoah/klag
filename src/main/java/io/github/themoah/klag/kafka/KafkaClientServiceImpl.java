@@ -13,10 +13,8 @@ import io.vertx.kafka.admin.ConfigEntry;
 import io.vertx.kafka.admin.KafkaAdminClient;
 import io.vertx.kafka.admin.ListOffsetsResultInfo;
 import io.vertx.kafka.admin.OffsetSpec;
-import io.vertx.kafka.admin.TopicDescription;
 import io.vertx.kafka.client.common.ConfigResource;
 import io.vertx.kafka.client.common.TopicPartition;
-import io.vertx.kafka.client.common.TopicPartitionInfo;
 import io.vertx.kafka.client.consumer.OffsetAndMetadata;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,6 +26,11 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.TopicDescription;
+import org.apache.kafka.common.KafkaFuture;
+import org.apache.kafka.common.Node;
+import org.apache.kafka.common.TopicPartitionInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,7 +41,14 @@ public class KafkaClientServiceImpl implements KafkaClientService {
 
   private static final Logger log = LoggerFactory.getLogger(KafkaClientServiceImpl.class);
 
+  private final Vertx vertx;
   private final KafkaAdminClient adminClient;
+
+  // The client adminClient wraps (and closes). Topic and cluster describes go straight to it:
+  // the wrapper dereferences the null node Kafka reports for a missing partition leader or
+  // controller, inside a KafkaFuture callback that swallows the exception, so its future never
+  // completes and the caller's in-flight guard blocks every later cycle.
+  private final AdminClient kafkaClient;
 
   // Per-group signature of the last logged "missing offsets" map. Used to dedupe
   // the WARN emitted by processOffsets so steady-state idle/new groups do not
@@ -60,22 +70,23 @@ public class KafkaClientServiceImpl implements KafkaClientService {
     Objects.requireNonNull(vertx, "vertx cannot be null");
     Objects.requireNonNull(config, "config cannot be null");
     log.info("Creating Kafka admin client with bootstrap servers: {}", config.getBootstrapServers());
-    this.adminClient = KafkaAdminClient.create(vertx, config.toProperties());
-  }
-
-  /**
-   * Creates a new KafkaClientServiceImpl with an existing admin client (for testing).
-   *
-   * @param adminClient the Kafka admin client
-   */
-  KafkaClientServiceImpl(KafkaAdminClient adminClient) {
-    this.adminClient = Objects.requireNonNull(adminClient, "adminClient cannot be null");
+    this.vertx = vertx;
+    this.kafkaClient = AdminClient.create(new HashMap<>(config.toProperties()));
+    this.adminClient = KafkaAdminClient.create(vertx, kafkaClient);
   }
 
   // Test-only: admin client is unused. Use this when exercising pure logic
   // (e.g., processOffsets) without a real Kafka cluster or admin client.
   KafkaClientServiceImpl() {
+    this.vertx = null;
+    this.kafkaClient = null;
     this.adminClient = null;
+  }
+
+  // Completes on the caller's Vert.x context, like the wrapper does. Convert the result in
+  // Future.map, never in a KafkaFuture callback: map turns a throw into a failed future.
+  private <T> Future<T> toVertxFuture(KafkaFuture<T> future) {
+    return Future.fromCompletionStage(future.toCompletionStage(), vertx.getOrCreateContext());
   }
 
   @Override
@@ -103,25 +114,25 @@ public class KafkaClientServiceImpl implements KafkaClientService {
   /**
    * Describes every given topic in a single {@code describeTopics} round-trip.
    *
-   * <p>Note the Vert.x wrapper resolves this through {@code DescribeTopicsResult.allTopicNames()},
-   * so an unknown or unauthorized topic fails the whole batch before this mapping runs — callers
-   * must filter deleted topics out beforehand (MetricsCollector does, against listTopics). The
+   * <p>Note this resolves through {@code DescribeTopicsResult.allTopicNames()}, so an unknown
+   * or unauthorized topic fails the whole batch before this mapping runs — callers must filter
+   * deleted topics out beforehand (MetricsCollector does, against listTopics). The
    * null-description skip below only covers a broker returning a short map for a topic it did
    * accept; it is deliberately tolerant so one odd topic cannot blind the whole cycle.
    */
   private Future<Map<String, List<PartitionInfo>>> describePartitions(Set<String> topics) {
     log.debug("Describing partitions for {} topics", topics.size());
 
-    return adminClient.describeTopics(new ArrayList<>(topics))
+    return toVertxFuture(kafkaClient.describeTopics(topics).allTopicNames())
       .map(descriptions -> {
         Map<String, List<PartitionInfo>> byTopic = new HashMap<>();
         for (String topic : topics) {
           TopicDescription description = descriptions.get(topic);
-          if (description == null || description.getPartitions() == null) {
+          if (description == null) {
             log.warn("No topic metadata returned for {}; skipping it this cycle", topic);
             continue;
           }
-          byTopic.put(topic, description.getPartitions().stream()
+          byTopic.put(topic, description.partitions().stream()
             .map(partition -> toPartitionInfo(topic, partition))
             .collect(Collectors.toList()));
         }
@@ -149,6 +160,11 @@ public class KafkaClientServiceImpl implements KafkaClientService {
    * <p>The Kafka AdminClient already splits a multi-topic {@code listOffsets} into one request
    * per leader broker, so batching here is what keeps admin request volume proportional to
    * cluster size rather than to (topic count x 4).
+   *
+   * <p>Partitions without a leader are left out of {@code listOffsets} and returned as
+   * {@link PartitionOffsets#isOffline() offline}. The Vert.x wrapper resolves the call through
+   * {@code ListOffsetsResult.all()}, and Kafka retries an offline partition until the API timeout,
+   * so asking for one would fail the whole cycle.
    */
   @Override
   public Future<Map<String, List<PartitionOffsets>>> getLogEndOffsets(Set<String> topics) {
@@ -175,14 +191,24 @@ public class KafkaClientServiceImpl implements KafkaClientService {
         Map<TopicPartition, OffsetSpec> earliestTimestampRequest = new HashMap<>();
         Map<TopicPartition, OffsetSpec> latestOffsetRequest = new HashMap<>();
 
+        List<String> offline = new ArrayList<>();
         partitionsByTopic.forEach((topic, partitions) -> {
           for (PartitionInfo partition : partitions) {
+            if (partition.leader() < 0) {
+              offline.add(topic + "-" + partition.partition());
+              continue;
+            }
             TopicPartition tp = new TopicPartition(topic, partition.partition());
             maxTimestampRequest.put(tp, new OffsetSpec(MAX_TIMESTAMP_SPEC));
             earliestTimestampRequest.put(tp, OffsetSpec.TIMESTAMP(0));
             latestOffsetRequest.put(tp, OffsetSpec.LATEST);
           }
         });
+
+        if (!offline.isEmpty()) {
+          log.warn("Skipping {} offline partition(s) with no leader this cycle: {}",
+            offline.size(), offline);
+        }
 
         // Three queries, each spanning every partition of every requested topic:
         // 1. MAX_TIMESTAMP - returns offset with highest timestamp (Kafka 3.0+)
@@ -248,15 +274,20 @@ public class KafkaClientServiceImpl implements KafkaClientService {
       List<PartitionOffsets> result = new ArrayList<>(partitions.size());
 
       for (PartitionInfo partition : partitions) {
+        if (partition.leader() < 0) {
+          result.add(PartitionOffsets.offline(topic, partition.partition(),
+            partition.replicas().size(), partition.inSyncReplicas().size()));
+          continue;
+        }
+
         TopicPartition tp = new TopicPartition(topic, partition.partition());
 
         ListOffsetsResultInfo earliestResult = earliestTimestampOffsets.get(tp);
         ListOffsetsResultInfo maxTimestampResult = maxTimestampOffsets.get(tp);
         ListOffsetsResultInfo latestOffsetResult = latestOffsets.get(tp);
 
-        // The partition list comes from a separate describeTopics call; a partition can
-        // be missing from a listOffsets response (leaderless partition, partition added
-        // mid-call, per-partition broker error). Skip it instead of NPEing the whole topic.
+        // Defensive: leaderless partitions are handled above, and a per-partition error fails the whole call (the wrapper uses .all()), so a missing
+        // entry is unexpected. Skip it instead of NPEing the whole topic.
         if (earliestResult == null || latestOffsetResult == null) {
           log.warn("Missing listOffsets result for {}-{} (earliest={}, latest={}); skipping partition",
             topic, partition.partition(), earliestResult != null, latestOffsetResult != null);
@@ -365,8 +396,7 @@ public class KafkaClientServiceImpl implements KafkaClientService {
   @Override
   public Future<String> describeCluster() {
     log.debug("Describing cluster");
-    return adminClient.describeCluster()
-      .map(description -> description.getClusterId())
+    return toVertxFuture(kafkaClient.describeCluster().clusterId())
       .onSuccess(clusterId -> log.debug("Cluster ID: {}", clusterId))
       .onFailure(err -> log.error("Failed to describe cluster", err));
   }
@@ -485,26 +515,19 @@ public class KafkaClientServiceImpl implements KafkaClientService {
       .onFailure(err -> log.error("Failed to close Kafka admin client", err));
   }
 
-  // Kafka reports a null leader for offline partitions, and can report null replica/ISR
-  // lists alongside it. Dereferencing those blindly throws inside the describeTopics
-  // mapper, which would fail the whole batched fetch — one offline partition anywhere in
-  // the cluster would blind every topic for the cycle. Degrade instead: leader -1, empty
-  // replica/ISR lists. An empty replica list yields replicaCount 0, which detectUnderReplicated
-  // correctly ignores (0 < 0 is false) rather than reporting a phantom under-replication.
+  // Kafka reports a null leader for an offline partition; it becomes -1 here and
+  // getLogEndOffsets reports the partition as offline instead of asking for its offsets.
   static PartitionInfo toPartitionInfo(String topic, TopicPartitionInfo tpi) {
     return new PartitionInfo(
       topic,
-      tpi.getPartition(),
-      tpi.getLeader() != null ? tpi.getLeader().getId() : -1,
-      nodeIds(tpi.getReplicas()),
-      nodeIds(tpi.getIsr())
+      tpi.partition(),
+      tpi.leader() != null ? tpi.leader().id() : -1,
+      nodeIds(tpi.replicas()),
+      nodeIds(tpi.isr())
     );
   }
 
-  private static List<Integer> nodeIds(List<io.vertx.kafka.client.common.Node> nodes) {
-    if (nodes == null) {
-      return List.of();
-    }
-    return nodes.stream().map(node -> node.getId()).collect(Collectors.toList());
+  private static List<Integer> nodeIds(List<Node> nodes) {
+    return nodes.stream().map(Node::id).collect(Collectors.toList());
   }
 }

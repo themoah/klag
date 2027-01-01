@@ -23,8 +23,10 @@
 #
 # Environment:
 #   KLAG_IMAGE       Use this image instead of building locally
-#   STRIMZI_VERSION  Strimzi operator version (default: latest)
-#   KAFKA_VERSION    Kafka version for the Strimzi Kafka CR (default: 3.9.0)
+#   STRIMZI_VERSION  Strimzi operator release (default: 1.4.0). Pinned, not "latest":
+#                    a new release can drop the Kafka version this test asks for.
+#   KAFKA_VERSION    Kafka version for the Strimzi Kafka CR (default: 4.4.0); must be
+#                    one STRIMZI_VERSION supports
 #
 set -euo pipefail
 
@@ -41,8 +43,8 @@ GROUP="strimzi-group"
 MESSAGES=1000
 CONSUME=100
 LOCAL_PORT=18889
-KAFKA_VERSION="${KAFKA_VERSION:-4.2.0}"
-STRIMZI_VERSION="${STRIMZI_VERSION:-latest}"
+KAFKA_VERSION="${KAFKA_VERSION:-4.4.0}"
+STRIMZI_VERSION="${STRIMZI_VERSION:-1.4.0}"
 PF_PID=""
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
@@ -144,8 +146,11 @@ fi
 
 # ----------------------------------------------------------------------------
 log "Installing Strimzi cluster operator (${STRIMZI_VERSION})"
-kubectl --context "k3d-${CLUSTER_NAME}" create -f \
-  "https://strimzi.io/install/${STRIMZI_VERSION}?namespace=${NAMESPACE}" -n "$NAMESPACE" >/dev/null
+# strimzi.io/install serves only "latest", so take the release bundle; it binds the
+# operator's service account in namespace "myproject", which Strimzi's docs say to replace.
+curl -fsSL "https://github.com/strimzi/strimzi-kafka-operator/releases/download/${STRIMZI_VERSION}/strimzi-cluster-operator-${STRIMZI_VERSION}.yaml" \
+  | sed "s/namespace: myproject/namespace: ${NAMESPACE}/" \
+  | kubectl --context "k3d-${CLUSTER_NAME}" create -f - -n "$NAMESPACE" >/dev/null
 kc rollout status deploy/strimzi-cluster-operator --timeout=300s >/dev/null \
   || die "Strimzi operator did not become ready"
 ok "Strimzi operator ready"

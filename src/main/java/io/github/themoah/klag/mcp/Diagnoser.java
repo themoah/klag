@@ -1,5 +1,6 @@
 package io.github.themoah.klag.mcp;
 
+import io.github.themoah.klag.model.ConsumerGroupOffsets.TopicPartitionKey;
 import io.github.themoah.klag.model.HotPartitionLag;
 import io.github.themoah.klag.model.LagVelocity;
 import io.github.themoah.klag.model.MetricsSnapshot.GroupSnapshot;
@@ -11,6 +12,8 @@ import io.github.themoah.klag.model.UnderReplicatedPartition;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -72,6 +75,7 @@ public final class Diagnoser {
     addStateFinding(g, findings);
     addStateChurnFinding(g, findings);
     addRetentionFinding(g, findings);
+    addOfflineFinding(g, findings);
     addUnderReplicatedFinding(g, findings);
     addVelocityFindings(g, findings);
     addHotPartitionFinding(g, findings);
@@ -92,16 +96,22 @@ public final class Diagnoser {
   }
 
   private static void addStateFinding(GroupSnapshot g, List<Finding> findings) {
-    switch (g.state()) {
-      case DEAD -> findings.add(new Finding(Severity.CRITICAL, "Group is DEAD",
-        "The consumer group no longer exists or has no offsets/members. Consumers are not running."));
-      case EMPTY -> findings.add(new Finding(Severity.WARNING, "No active members",
-        "Group has committed offsets but no consumers are attached. Likely all consumers are down."));
-      case PREPARING_REBALANCE, COMPLETING_REBALANCE -> findings.add(new Finding(Severity.INFO, "Rebalancing",
-        "Group is rebalancing; lag may spike transiently while partitions are reassigned."));
-      case UNKNOWN -> findings.add(new Finding(Severity.INFO, "State unknown",
-        "Could not determine group state from the last collection."));
-      default -> { /* STABLE: healthy baseline, no finding */ }
+    // An expression with no default, so a State added without a case here fails to compile.
+    Finding finding = switch (g.state()) {
+      case DEAD -> new Finding(Severity.CRITICAL, "Group is DEAD",
+        "The consumer group no longer exists or has no offsets/members. Consumers are not running.");
+      case EMPTY -> new Finding(Severity.WARNING, "No active members",
+        "Group has committed offsets but no consumers are attached. Likely all consumers are down.");
+      // ASSIGNING/RECONCILING are the KIP-848 (consumer protocol) rebalance states.
+      case PREPARING_REBALANCE, COMPLETING_REBALANCE, ASSIGNING, RECONCILING ->
+        new Finding(Severity.INFO, "Rebalancing",
+          "Group is rebalancing; lag may spike transiently while partitions are reassigned.");
+      case UNKNOWN -> new Finding(Severity.INFO, "State unknown",
+        "Could not determine group state from the last collection.");
+      case STABLE -> null; // healthy baseline, no finding
+    };
+    if (finding != null) {
+      findings.add(finding);
     }
   }
 
@@ -137,6 +147,18 @@ public final class Diagnoser {
           "Lag is %.0f%% of the retention window. If it keeps growing, messages will be lost "
           + "before they are consumed. Scale consumers or raise retention.", maxPercent)));
     }
+  }
+
+  private static void addOfflineFinding(GroupSnapshot g, List<Finding> findings) {
+    Map<String, List<Integer>> byTopic = g.offlinePartitions().stream()
+      .collect(Collectors.groupingBy(TopicPartitionKey::topic, TreeMap::new,
+        Collectors.mapping(TopicPartitionKey::partition, Collectors.toList())));
+    byTopic.forEach((topic, partitions) -> findings.add(
+      new Finding(Severity.CRITICAL, "Offline partitions on " + topic,
+        String.format(Locale.ROOT,
+          "Topic %s has partitions with no leader: %s. They cannot be read or written, and their "
+          + "lag is unknown and missing from this group's totals. Bring the brokers holding "
+          + "their replicas back.", topic, partitions.stream().sorted().toList()))));
   }
 
   private static void addUnderReplicatedFinding(GroupSnapshot g, List<Finding> findings) {

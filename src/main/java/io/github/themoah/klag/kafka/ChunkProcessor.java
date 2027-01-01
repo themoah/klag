@@ -85,26 +85,22 @@ public final class ChunkProcessor {
     Future<Void> chain = Future.succeededFuture();
 
     for (int i = 0; i < chunks.size(); i++) {
-      final int index = i;
       final List<T> chunk = chunks.get(i);
 
-      if (i == 0 || delayMs <= 0) {
-        chain = chain.compose(v -> processor.apply(chunk).<Void>map(r -> {
-          results.add(r);
-          return null;
-        }));
-      } else {
+      if (i > 0 && delayMs > 0) {
         chain = chain.compose(v -> {
           Promise<Void> delayPromise = Promise.promise();
-          vertx.setTimer(delayMs, timerId -> {
-            processor.apply(chunk).<Void>map(r -> {
-              results.add(r);
-              return null;
-            }).onComplete(delayPromise);
-          });
+          vertx.setTimer(delayMs, timerId -> delayPromise.complete());
           return delayPromise.future();
         });
       }
+      // The processor always runs inside compose, which turns a synchronous throw into a
+      // failed future. Calling it from the timer callback instead would leave the chain
+      // pending forever (and the collector's in-flight flag stuck).
+      chain = chain.compose(v -> processor.apply(chunk).<Void>map(r -> {
+        results.add(r);
+        return null;
+      }));
     }
 
     return chain.map(v -> results);

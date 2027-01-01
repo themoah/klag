@@ -217,7 +217,8 @@ public final class SnapshotBuilder {
         overallTrend,
         stalenessByGroup.getOrDefault(group, -1L),
         groupUnderReplicated,
-        groupSizeSkews
+        groupSizeSkews,
+        lag.offlinePartitions()
       ));
     }
 

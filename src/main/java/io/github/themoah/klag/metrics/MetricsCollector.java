@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -315,8 +316,7 @@ public class MetricsCollector {
   private Future<Void> collectAllGroupsParallel(Set<String> filteredGroups) {
     CycleState cycle = new CycleState(newCycleSnapshot());
     Future<List<ConsumerGroupLag>> lagFuture = collectGroupLags(filteredGroups, cycle);
-    Future<Map<String, ConsumerGroupState>> stateFuture =
-        kafkaClient.describeConsumerGroups(filteredGroups);
+    Future<Map<String, ConsumerGroupState>> stateFuture = describeGroups(filteredGroups);
 
     return Future.all(lagFuture, stateFuture)
       .map(composite -> {
@@ -361,8 +361,7 @@ public class MetricsCollector {
     log.debug("Processing group chunk with {} groups", chunk.size());
 
     Future<List<ConsumerGroupLag>> lagFuture = collectGroupLags(chunk, cycle);
-    Future<Map<String, ConsumerGroupState>> stateFuture =
-        kafkaClient.describeConsumerGroups(new HashSet<>(chunk));
+    Future<Map<String, ConsumerGroupState>> stateFuture = describeGroups(chunk);
 
     return Future.all(lagFuture, stateFuture)
       .<Void>map(composite -> {
@@ -455,6 +454,7 @@ public class MetricsCollector {
     Set<String> collectedTopics = new HashSet<>();
     for (ConsumerGroupLag lag : cycle.lagByGroup.values()) {
       lag.partitions().forEach(p -> collectedTopics.add(p.topic()));
+      lag.offlinePartitions().forEach(tp -> collectedTopics.add(tp.topic()));
     }
 
     Set<String> heldTopics = new HashSet<>();
@@ -472,6 +472,12 @@ public class MetricsCollector {
         cycle.timeLagKeys.add(p.topic() + ":" + p.partition());
         if (!collectedTopics.contains(p.topic())) {
           heldTopics.add(p.topic());
+        }
+      }
+      for (TopicPartitionKey tp : previous.offlinePartitions()) {
+        cycle.commitStalenessKeys.add(LagVelocityTracker.makeKey(group, tp.topic()));
+        if (!collectedTopics.contains(tp.topic())) {
+          heldTopics.add(tp.topic());
         }
       }
     }
@@ -499,10 +505,38 @@ public class MetricsCollector {
           .map(TopicPartitionKey::topic)
           .collect(Collectors.toSet());
 
-        return fetchTopicOffsets(topics).map(topicOffsets -> offsetsByGroup.entrySet().stream()
-          .map(entry -> buildConsumerGroupLag(entry.getKey(), entry.getValue(), topicOffsets))
-          .collect(Collectors.toList()));
+        return fetchTopicOffsets(topics).map(topicOffsets -> {
+          offsetsByGroup.forEach((group, offsets) ->
+            trackCommittedOffsets(group, offsets, topicOffsets, cycle));
+          return offsetsByGroup.entrySet().stream()
+            .map(entry -> buildConsumerGroupLag(entry.getKey(), entry.getValue(), topicOffsets))
+            .collect(Collectors.toList());
+        });
       });
+  }
+
+  /**
+   * Sums a group's committed offsets per topic for commit freshness, over every partition the
+   * coordinator returned. Summing only partitions with log offsets would make a partition
+   * losing or regaining its leader look like a commit and restart the staleness clock.
+   *
+   * <p>A topic with such an unresolved partition also keeps its freshness baseline this cycle:
+   * the lag that would keep it may be on the offline partition. Deleted topics are not kept.
+   */
+  private void trackCommittedOffsets(
+      String group,
+      ConsumerGroupOffsets offsets,
+      Map<TopicPartitionKey, PartitionOffsets> topicOffsets,
+      CycleState cycle
+  ) {
+    offsets.offsets().forEach((tp, committed) -> {
+      String groupTopic = LagVelocityTracker.makeKey(group, tp.topic());
+      cycle.committedSums.merge(groupTopic, committed, Long::sum);
+      PartitionOffsets po = topicOffsets.get(tp);
+      if ((po == null || po.isOffline()) && cycleTopicOffsets.containsKey(tp.topic())) {
+        cycle.commitStalenessKeys.add(groupTopic);
+      }
+    });
   }
 
   /**
@@ -516,6 +550,22 @@ public class MetricsCollector {
       Map<String, ConsumerGroupState> stateData,
       CycleState cycle
   ) {
+    // describeConsumerGroups returns only the groups it could describe (it retries per group
+    // when the batch fails). A group with offsets but no state is treated like a group whose
+    // offsets failed: recorded as failed so finishCycle holds its last good series, instead of
+    // re-reporting it with empty member labels and an unknown state.
+    List<ConsumerGroupLag> described = new ArrayList<>(lagData.size());
+    for (ConsumerGroupLag lag : lagData) {
+      if (stateData.containsKey(lag.consumerGroup())) {
+        described.add(lag);
+      } else {
+        cycle.failedGroups.add(lag.consumerGroup());
+        log.warn("Failed to describe group {}{} (skipped this cycle)",
+          lag.consumerGroup(), clusterLog());
+      }
+    }
+    lagData = described;
+
     // Drop topics a Stable group has abandoned (commits linger until offsets.retention).
     // Empty/rebalancing groups are left intact so outages stay visible (#92).
     lagData = AssignedTopicsFilter.filter(lagData, stateData, assignedTopicsOnly);
@@ -536,6 +586,9 @@ public class MetricsCollector {
       cycle.lagByGroup.put(group.consumerGroup(), group);
       for (PartitionLag p : group.partitions()) {
         topicPartitions.merge(p.topic(), p.partition() + 1, Integer::max);
+      }
+      for (TopicPartitionKey tp : group.offlinePartitions()) {
+        topicPartitions.merge(tp.topic(), tp.partition() + 1, Integer::max);
       }
     }
 
@@ -568,6 +621,12 @@ public class MetricsCollector {
 
     // Record snapshots for velocity calculation (velocityKeys accumulates across chunks)
     Set<String> chunkVelocityKeys = new HashSet<>();
+    for (ConsumerGroupLag group : lagData) {
+      // Lag totals over different partition sets are not comparable: a partition losing its
+      // leader would read as catching up. Restart those histories instead.
+      topicsWithChangedPartitions(lastLagByGroup.get(group.consumerGroup()), group)
+        .forEach(topic -> velocityTracker.reset(group.consumerGroup(), topic));
+    }
     groupTopicAggregates.forEach((consumerGroup, topicMap) ->
       topicMap.forEach((topic, agg) -> {
         recordVelocitySnapshot(consumerGroup, topic, agg);
@@ -587,7 +646,8 @@ public class MetricsCollector {
         for (var topicEntry : groupEntry.getValue().entrySet()) {
           String topic = topicEntry.getKey();
           TopicAggregates agg = topicEntry.getValue();
-          commitFreshnessTracker.record(consumerGroup, topic, agg.totalCommittedOffset(), now);
+          commitFreshnessTracker.record(consumerGroup, topic,
+            cycle.committedSums.get(LagVelocityTracker.makeKey(consumerGroup, topic)), now);
           if (agg.totalLag() > 0) {
             commitFreshnessTracker.stalenessSeconds(consumerGroup, topic, now).ifPresent(seconds -> {
               stalenessData.add(new CommitStaleness(consumerGroup, topic, seconds, agg.totalLag()));
@@ -715,6 +775,34 @@ public class MetricsCollector {
   }
 
   /**
+   * Describes the groups in one batched call; if that fails, retries each group on its own,
+   * in waves of {@code maxConcurrentGroups}, and returns the ones that succeed.
+   *
+   * <p>The Vert.x wrapper resolves describeConsumerGroups via {@code .all()}, so one wedged
+   * coordinator or vanished group would otherwise fail the batch, and with it the whole cycle
+   * (or chunk). A group still missing from the result is recorded as failed by
+   * {@link #reportMetrics} and its series are held.
+   */
+  private Future<Map<String, ConsumerGroupState>> describeGroups(Collection<String> groups) {
+    return kafkaClient.describeConsumerGroups(new HashSet<>(groups)).recover(err -> {
+      if (groups.size() == 1) {
+        return Future.succeededFuture(Map.of());
+      }
+      log.warn("Batched describe of {} consumer groups failed{} ({}); retrying per group",
+        groups.size(), clusterLog(), err.getMessage());
+      Map<String, ConsumerGroupState> described = new HashMap<>();
+      return ChunkProcessor.<String, Void>processSequentially(
+        vertx, waves(groups, maxConcurrentGroups), 0,
+        wave -> Future.all(wave.stream()
+          .map(id -> kafkaClient.describeConsumerGroups(Set.of(id))
+            .otherwise(groupErr -> Map.of())
+            .onSuccess(described::putAll))
+          .collect(Collectors.toList())).<Void>mapEmpty()
+      ).map(v -> described);
+    });
+  }
+
+  /**
    * Phase 2: resolves every topic in one batched fetch and fills {@link #cycleTopicOffsets}.
    *
    * <p>When chunking is enabled the union is split into {@code chunkCount} batches processed
@@ -822,13 +910,16 @@ public class MetricsCollector {
     Map<TopicPartitionKey, PartitionOffsets> topicOffsets
   ) {
     List<PartitionLag> partitionLags = new ArrayList<>();
+    List<TopicPartitionKey> offline = new ArrayList<>();
 
     for (Map.Entry<TopicPartitionKey, Long> entry : offsets.offsets().entrySet()) {
       TopicPartitionKey key = entry.getKey();
       long committedOffset = entry.getValue();
 
       PartitionOffsets po = topicOffsets.get(key);
-      if (po != null) {
+      if (po != null && po.isOffline()) {
+        offline.add(key);
+      } else if (po != null) {
         PartitionLag lag = PartitionLag.of(
           key.topic(),
           key.partition(),
@@ -843,11 +934,32 @@ public class MetricsCollector {
       }
     }
 
-    return ConsumerGroupLag.fromPartitions(groupId, partitionLags);
+    return ConsumerGroupLag.fromPartitions(groupId, partitionLags, offline);
   }
 
   private boolean matchesFilter(String groupId) {
     return groupFilter.matches(groupId);
+  }
+
+  /** Topics whose reported partitions differ between two cycles; empty without a previous one. */
+  private static Set<String> topicsWithChangedPartitions(
+      ConsumerGroupLag previous, ConsumerGroupLag current) {
+    if (previous == null) {
+      return Set.of();
+    }
+    Set<TopicPartitionKey> before = partitionKeys(previous);
+    Set<TopicPartitionKey> after = partitionKeys(current);
+    return Stream.concat(
+        before.stream().filter(tp -> !after.contains(tp)),
+        after.stream().filter(tp -> !before.contains(tp)))
+      .map(TopicPartitionKey::topic)
+      .collect(Collectors.toSet());
+  }
+
+  private static Set<TopicPartitionKey> partitionKeys(ConsumerGroupLag lag) {
+    return lag.partitions().stream()
+      .map(p -> new TopicPartitionKey(p.topic(), p.partition()))
+      .collect(Collectors.toSet());
   }
 
   /**
@@ -965,7 +1077,7 @@ public class MetricsCollector {
         log.debug("Skipping size-skew check for topic {}: offset metadata unavailable this cycle", topic);
         continue;
       }
-      offsets.addAll(future.result());
+      future.result().stream().filter(po -> !po.isOffline()).forEach(offsets::add);
     }
     List<TopicSizeSkew> result = DataSkewDetector.detect(offsets, dataSkewConfig.minPartitions());
     if (!result.isEmpty()) {
@@ -1112,6 +1224,7 @@ public class MetricsCollector {
     final Set<String> stateGroupKeys = new HashSet<>();
     final Set<String> timeLagKeys = new HashSet<>();
     final Set<String> commitStalenessKeys = new HashSet<>();
+    final Map<String, Long> committedSums = new HashMap<>(); // by group+topic key
     final Set<String> failedGroups = new HashSet<>();
     final Map<String, ConsumerGroupLag> lagByGroup = new HashMap<>();
     final CycleSnapshot snapshot; // null when no snapshot store is attached

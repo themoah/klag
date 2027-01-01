@@ -39,6 +39,7 @@ Map findings to causes, worst first:
 | Signal | Reading |
 |---|---|
 | state `dead` | group gone — consumers crashed or never restarted. Look at the app, not Kafka. |
+| offline partitions | no leader: the partition cannot be read or written, and its lag is missing from the totals. Broker-side; bring its replicas' brokers back. |
 | state `empty` + lag | nobody consuming; work is piling up. |
 | `commitStalenessSeconds` high while lag > 0 | **stuck consumer**: alive but not advancing — poison message, wedged handler, or a blocked downstream. Lag alone misses this. |
 | many `recentTransitions` | rebalance storm / flapping: `max.poll.interval.ms` too low, slow processing, or unstable pods. |
